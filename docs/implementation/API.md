@@ -55,7 +55,8 @@ static token label, not verified human or service identity. The assessment route
 uses persisted records when `records` is omitted or empty. It checks record
 freshness, evidence references, migration target dates and dependency
 references. It does not discover deployed cryptography, validate algorithm
-strength or prove that a migration is active. SQLite history is not tamper-proof
+strength, find actual deployed dependencies, or prove that a migration is active.
+It flags cycles in the supplied dependency graph. SQLite history is not tamper-proof
 against an administrator with direct database access.
 
 This is development authentication, not institutional identity. Bearer tokens

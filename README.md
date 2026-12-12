@@ -29,7 +29,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
 - A scope-checked FastAPI reference service for evaluation, fixture execution, observations, state inspection, reconciliation and evidence verification.
-- A versioned, operator-supplied cryptographic asset inventory contract and assessment for freshness, dependencies and migration record completeness.
+- A versioned, operator-supplied cryptographic asset inventory contract and assessment for freshness, dependency references and cycles, and migration record completeness.
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 

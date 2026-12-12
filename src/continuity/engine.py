@@ -21,6 +21,7 @@ from continuity.models import (
     CryptoInventoryAssessment,
     CryptoInventoryAssessmentRequest,
     CryptoInventoryFinding,
+    CryptoInventoryRecord,
     CryptoMigrationState,
     Decision,
     DecisionKind,
@@ -52,6 +53,44 @@ def retry_allowed(execution_status: str) -> bool:
     return execution_status in {"NOT_SUBMITTED", "FAILED"}
 
 
+def _crypto_dependency_cycles(
+    records: tuple[CryptoInventoryRecord, ...], known: set[str]
+) -> set[str]:
+    graph: dict[str, set[str]] = {}
+    for record in records:
+        graph.setdefault(record.asset_id, set()).update(
+            dependency for dependency in record.dependencies if dependency in known
+        )
+
+    states: dict[str, int] = {}
+    cycle_nodes: set[str] = set()
+    for root in sorted(graph):
+        if states.get(root, 0) != 0:
+            continue
+        path = [root]
+        positions = {root: 0}
+        states[root] = 1
+        iterators = [iter(sorted(graph[root]))]
+        while iterators:
+            try:
+                neighbor = next(iterators[-1])
+            except StopIteration:
+                finished = path.pop()
+                positions.pop(finished)
+                states[finished] = 2
+                iterators.pop()
+                continue
+            neighbor_state = states.get(neighbor, 0)
+            if neighbor_state == 0:
+                states[neighbor] = 1
+                positions[neighbor] = len(path)
+                path.append(neighbor)
+                iterators.append(iter(sorted(graph[neighbor])))
+            elif neighbor_state == 1:
+                cycle_nodes.update(path[positions[neighbor] :])
+    return cycle_nodes
+
+
 def assess_crypto_inventory(
     request: CryptoInventoryAssessmentRequest, *, now: datetime
 ) -> CryptoInventoryAssessment:
@@ -62,6 +101,7 @@ def assess_crypto_inventory(
     identifiers = [record.asset_id for record in records]
     counts = Counter(identifiers)
     known = set(identifiers)
+    cycle_nodes = _crypto_dependency_cycles(records, known)
     findings: list[CryptoInventoryFinding] = []
     reasons: set[str] = set()
     cutoff = now - timedelta(days=request.max_verification_age_days)
@@ -75,21 +115,32 @@ def assess_crypto_inventory(
             current.add("INVENTORY_TIMESTAMP_INVALID")
         if record.last_verified_at < cutoff or record.last_verified_at > now:
             current.add("INVENTORY_VERIFICATION_STALE")
-        if record.target_date and record.target_date < now and record.migration_state not in {
-            CryptoMigrationState.MIGRATED,
-            CryptoMigrationState.ACCEPTED_RISK,
-            CryptoMigrationState.RETIRED,
-        }:
+        if (
+            record.target_date
+            and record.target_date < now
+            and record.migration_state
+            not in {
+                CryptoMigrationState.MIGRATED,
+                CryptoMigrationState.ACCEPTED_RISK,
+                CryptoMigrationState.RETIRED,
+            }
+        ):
             current.add("MIGRATION_TARGET_OVERDUE")
-        if record.migration_state in {
-            CryptoMigrationState.PLANNED,
-            CryptoMigrationState.IN_PROGRESS,
-        } and record.target_date is None:
+        if (
+            record.migration_state
+            in {
+                CryptoMigrationState.PLANNED,
+                CryptoMigrationState.IN_PROGRESS,
+            }
+            and record.target_date is None
+        ):
             current.add("MIGRATION_TARGET_DATE_MISSING")
         if record.migration_state == CryptoMigrationState.MIGRATED and not record.target_algorithm:
             current.add("MIGRATED_ALGORITHM_UNRECORDED")
         if any(dependency not in known for dependency in record.dependencies):
             current.add("DEPENDENCY_NOT_IN_INVENTORY")
+        if record.asset_id in cycle_nodes:
+            current.add("DEPENDENCY_CYCLE")
         reasons.update(current)
         findings.append(
             CryptoInventoryFinding(

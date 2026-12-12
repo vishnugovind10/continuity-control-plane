@@ -88,6 +88,37 @@ def test_crypto_inventory_assessment_checks_record_completeness_not_algorithm_sa
         )
 
 
+def test_crypto_inventory_marks_cycle_members_without_flagging_dependents() -> None:
+    def record(asset_id: str, dependencies: tuple[str, ...]) -> CryptoInventoryRecord:
+        return CryptoInventoryRecord(
+            asset_id=asset_id,
+            component=f"component-{asset_id}",
+            owner="security",
+            environment="production",
+            purpose="test inventory graph",
+            algorithm_identifier="example-algorithm",
+            primitive="signature",
+            provider="institution-managed",
+            dependencies=dependencies,
+            discovered_at=NOW - timedelta(days=1),
+            last_verified_at=NOW,
+            evidence_refs=("inventory-review",),
+        )
+
+    records = (
+        record("a", ("b",)),
+        record("b", ("a",)),
+        record("dependent", ("a",)),
+        record("independent", ()),
+    )
+    result = assess_crypto_inventory(CryptoInventoryAssessmentRequest(records=records), now=NOW)
+    findings = {finding.asset_id: finding.reason_codes for finding in result.findings}
+    assert "DEPENDENCY_CYCLE" in findings["a"]
+    assert "DEPENDENCY_CYCLE" in findings["b"]
+    assert "DEPENDENCY_CYCLE" not in findings["dependent"]
+    assert findings["independent"] == ()
+
+
 def test_all_scenarios_are_reproducible_and_evidence_verifies() -> None:
     for name in SCENARIOS:
         first, _ = run_scenario(name)
@@ -395,9 +426,7 @@ def test_network_finality_does_not_imply_settlement() -> None:
         amount=Decimal("24"),
         observed_at=NOW,
     )
-    result = reconcile_ledger(
-        intent, receipt, ledger_entry, observations=(observation,), now=NOW
-    )
+    result = reconcile_ledger(intent, receipt, ledger_entry, observations=(observation,), now=NOW)
     assert result.network_finality
     assert not result.institutional_settlement
     assert result.status == "MISMATCHED"
@@ -429,9 +458,7 @@ def test_reconciliation_requires_a_source_attributed_settled_ledger_entry() -> N
         amount=intent.amount,
         observed_at=NOW,
     )
-    pending = reconcile_ledger(
-        intent, receipt, pending_entry, observations=(observation,), now=NOW
-    )
+    pending = reconcile_ledger(intent, receipt, pending_entry, observations=(observation,), now=NOW)
     assert pending.status == "PENDING"
     assert not pending.institutional_settlement
 
@@ -466,9 +493,7 @@ def test_reconciliation_requires_a_source_attributed_settled_ledger_entry() -> N
     else:
         raise AssertionError("empty settlement status policy was accepted")
 
-    stale_entry = settled_entry.model_copy(
-        update={"observed_at": NOW - timedelta(minutes=10)}
-    )
+    stale_entry = settled_entry.model_copy(update={"observed_at": NOW - timedelta(minutes=10)})
     stale = reconcile_ledger(
         intent,
         receipt,
@@ -549,9 +574,7 @@ def test_evidence_verifier_rejects_false_matched_claim() -> None:
     )
     false_match = reconcile_ledger(
         intent, receipt, ledger_entry, observations=(observation,), now=NOW
-    ).model_copy(
-        update={"status": "MATCHED", "reason_codes": (), "institutional_settlement": True}
-    )
+    ).model_copy(update={"status": "MATCHED", "reason_codes": (), "institutional_settlement": True})
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("4c" * 32))
     bundle = create_evidence(
         intent,
@@ -946,13 +969,16 @@ def test_lifecycle_store_reclaims_only_stale_claims_without_events() -> None:
         ),
         dispatched_generation,
     )
-    assert store.claim_execution(
-        "dispatched-intent",
-        "dispatch-key",
-        "another-hash",
-        now=NOW + timedelta(minutes=5),
-        stale_after=stale_after,
-    ) is None
+    assert (
+        store.claim_execution(
+            "dispatched-intent",
+            "dispatch-key",
+            "another-hash",
+            now=NOW + timedelta(minutes=5),
+            stale_after=stale_after,
+        )
+        is None
+    )
 
 
 def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
@@ -1309,9 +1335,7 @@ def test_execution_gateway_rejects_confirmed_receipts_with_economic_substitution
 
         class SubstitutingAdapter:
             def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
-                return fixture_execute(intent, idempotency_key).model_copy(
-                    update={field: value}
-                )
+                return fixture_execute(intent, idempotency_key).model_copy(update={field: value})
 
         gateway = ExecutionGateway(
             snapshots=lambda: snapshot,

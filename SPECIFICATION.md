@@ -40,7 +40,7 @@ Adapters map provider-specific finality and execution semantics into the common 
 
 ## Cryptographic inventory boundary
 
-`CryptoInventoryRecord` is operator-supplied, versioned metadata for a cryptographic component, its owner, environment, purpose, algorithm identifier, provider, dependencies and migration state. It may include an opaque key reference but must never contain private key material. The deterministic assessment checks record freshness, duplicate IDs, missing evidence references, unresolved dependency IDs and overdue or incomplete migration targets. `COMPLETE` means those metadata checks found no gaps; it does not mean an algorithm is safe, a system was independently discovered, or PQC is deployed. See [crypto inventory example](examples/crypto-inventory.json).
+`CryptoInventoryRecord` is operator-supplied, versioned metadata for a cryptographic component, its owner, environment, purpose, algorithm identifier, provider, dependencies and migration state. It may include an opaque key reference but must never contain private key material. The deterministic assessment checks record freshness, duplicate IDs, missing evidence references, unresolved dependency IDs, dependency cycles and overdue or incomplete migration targets. `COMPLETE` means those metadata checks found no gaps; it does not mean an algorithm is safe, a system was independently discovered, or PQC is deployed. See [crypto inventory example](examples/crypto-inventory.json).
 
 ## Reconciliation statuses
 
