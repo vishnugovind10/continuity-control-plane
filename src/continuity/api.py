@@ -1113,7 +1113,7 @@ def create_app(
 
     api = FastAPI(
         title="Continuity Control Plane API",
-        version="0.2.0",
+        version="0.2.1",
         description=(
             "Authenticated reference API with injectable execution and operational providers."
         ),

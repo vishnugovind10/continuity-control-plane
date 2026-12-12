@@ -14,7 +14,7 @@ Each stage has its own data and decision. Network finality is not institutional 
 
 ## Current implementation
 
-This v0.2.0 reference is executable, deterministic and uses synthetic fixtures. It implements:
+This v0.2.1 reference is executable, deterministic and uses synthetic fixtures. It implements:
 
 - Strict Pydantic contracts for intents, mandates, decisions, execution receipts, observations, reconciliation and evidence.
 - Ed25519 signatures for mandate snapshots and evidence bundles.

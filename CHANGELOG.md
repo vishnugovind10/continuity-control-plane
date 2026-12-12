@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 — 2026-12-12
+
+- Require fresh, source-attributed observations for both the intent resource and execution domain before the gateway can return `GO` when provider observations are configured. Missing either subject now causes `ABSTAIN`.
+- Added core and API regression coverage for omitted critical observation subjects.
+
 ## 0.2.0 — 2026-12-12
 
 - The environment-based API host can now opt into the idempotent HTTPS execution adapter; configuration requires a trusted operational snapshot source and one provisioned tenant, and ambiguous outcomes remain unknown without redispatch.
