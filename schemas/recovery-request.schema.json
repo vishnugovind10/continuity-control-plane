@@ -1,0 +1,177 @@
+{
+  "$defs": {
+    "RecoveryKind": {
+      "enum": [
+        "EXECUTION_RESOLUTION",
+        "SETTLEMENT"
+      ],
+      "title": "RecoveryKind",
+      "type": "string"
+    },
+    "RecoveryRequestStatus": {
+      "enum": [
+        "PENDING",
+        "APPLIED",
+        "REJECTED",
+        "STALE"
+      ],
+      "title": "RecoveryRequestStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/RecoveryKind"
+    },
+    "event_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "expected_previous_state": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Expected Previous State",
+      "type": "string"
+    },
+    "outcome": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Outcome",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "idempotency_key": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
+    "requested_by": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Requested By",
+      "type": "string"
+    },
+    "requested_at": {
+      "format": "date-time",
+      "title": "Requested At",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/RecoveryRequestStatus",
+      "default": "PENDING"
+    },
+    "reviewed_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed By"
+    },
+    "reviewed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed At"
+    },
+    "review_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Review Reason"
+    },
+    "applied_sequence": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applied Sequence"
+    }
+  },
+  "required": [
+    "request_id",
+    "intent_id",
+    "kind",
+    "event_id",
+    "expected_previous_state",
+    "outcome",
+    "occurred_at",
+    "evidence_refs",
+    "idempotency_key",
+    "requested_by",
+    "requested_at"
+  ],
+  "title": "RecoveryRequest",
+  "type": "object"
+}

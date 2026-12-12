@@ -55,6 +55,10 @@ from continuity.models import (
     Observation,
     Reconciliation,
     ReconciliationRules,
+    RecoveryKind,
+    RecoveryRequest,
+    RecoveryRequestSubmission,
+    RecoveryReviewRequest,
     SignatureEnvelope,
     StateEvent,
     StrictModel,
@@ -142,8 +146,12 @@ API_SCOPES = frozenset(
         "execute",
         "observe",
         "inspect",
-        "execution:resolve",
-        "settlement:record",
+        "execution:resolve:breakglass",
+        "settlement:record:breakglass",
+        "execution:resolve:request",
+        "settlement:record:request",
+        "recovery:read",
+        "recovery:review",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -723,7 +731,7 @@ def create_app(
     def resolve_execution(
         intent_id: str,
         payload: ExecutionResolutionRequest,
-        principal: ApiPrincipal = Depends(require_principal("execution:resolve")),
+        principal: ApiPrincipal = Depends(require_principal("execution:resolve:breakglass")),
     ) -> dict[str, object]:
         events = principal.service.store.events(intent_id)
         if not events:
@@ -752,7 +760,7 @@ def create_app(
     def record_settlement(
         intent_id: str,
         payload: SettlementRecordRequest,
-        principal: ApiPrincipal = Depends(require_principal("settlement:record")),
+        principal: ApiPrincipal = Depends(require_principal("settlement:record:breakglass")),
     ) -> dict[str, object]:
         events = principal.service.store.events(intent_id)
         if not events:
@@ -780,6 +788,107 @@ def create_app(
             "state": "SETTLED",
             "reservation_released": released,
         }
+
+    @api.post("/v1/intents/{intent_id}/recovery-requests/execution")
+    def request_execution_recovery(
+        intent_id: str,
+        payload: RecoveryRequestSubmission,
+        principal: ApiPrincipal = Depends(require_principal("execution:resolve:request")),
+    ) -> dict[str, object]:
+        if payload.kind != RecoveryKind.EXECUTION_RESOLUTION:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="execution recovery request requires EXECUTION_RESOLUTION kind",
+            )
+        events = principal.service.store.events(intent_id)
+        if not events:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent state not found"
+            )
+        try:
+            request_record, created = principal.service.store.submit_recovery_request(
+                RecoveryRequest(
+                    request_id=payload.request_id,
+                    intent_id=intent_id,
+                    kind=RecoveryKind.EXECUTION_RESOLUTION,
+                    event_id=payload.event_id,
+                    expected_previous_state="EXECUTION_UNKNOWN",
+                    outcome=payload.outcome,
+                    occurred_at=payload.occurred_at,
+                    evidence_refs=payload.evidence_refs,
+                    idempotency_key=payload.idempotency_key,
+                    correlation_id=events[-1].correlation_id,
+                    requested_by=principal.credential_id,
+                    requested_at=principal.service.clock(),
+                )
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"request": request_record.model_dump(mode="json"), "created": created}
+
+    @api.post("/v1/intents/{intent_id}/recovery-requests/settlement")
+    def request_settlement_recovery(
+        intent_id: str,
+        payload: RecoveryRequestSubmission,
+        principal: ApiPrincipal = Depends(require_principal("settlement:record:request")),
+    ) -> dict[str, object]:
+        if payload.kind != RecoveryKind.SETTLEMENT:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="settlement recovery request requires SETTLEMENT kind",
+            )
+        events = principal.service.store.events(intent_id)
+        if not events:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent state not found"
+            )
+        try:
+            request_record, created = principal.service.store.submit_recovery_request(
+                RecoveryRequest(
+                    request_id=payload.request_id,
+                    intent_id=intent_id,
+                    kind=RecoveryKind.SETTLEMENT,
+                    event_id=payload.event_id,
+                    expected_previous_state="SETTLEMENT_PENDING",
+                    outcome=payload.outcome,
+                    occurred_at=payload.occurred_at,
+                    evidence_refs=payload.evidence_refs,
+                    idempotency_key=payload.idempotency_key,
+                    correlation_id=events[-1].correlation_id,
+                    requested_by=principal.credential_id,
+                    requested_at=principal.service.clock(),
+                )
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"request": request_record.model_dump(mode="json"), "created": created}
+
+    @api.get("/v1/recovery-requests/{request_id}")
+    def inspect_recovery_request(
+        request_id: str,
+        principal: ApiPrincipal = Depends(require_principal("recovery:read")),
+    ) -> RecoveryRequest:
+        record = principal.service.store.recovery_request(request_id)
+        if record is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="request not found")
+        return record
+
+    @api.post("/v1/recovery-requests/{request_id}/review")
+    def review_recovery_request(
+        request_id: str,
+        payload: RecoveryReviewRequest,
+        principal: ApiPrincipal = Depends(require_principal("recovery:review")),
+    ) -> RecoveryRequest:
+        try:
+            return principal.service.store.review_recovery_request(
+                request_id,
+                reviewer=principal.credential_id,
+                approved=payload.decision == "APPROVE",
+                reason=payload.reason,
+                reviewed_at=principal.service.clock(),
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
     @api.get("/v1/decisions/{intent_id}")
     def inspect_decision(

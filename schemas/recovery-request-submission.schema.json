@@ -1,0 +1,74 @@
+{
+  "$defs": {
+    "RecoveryKind": {
+      "enum": [
+        "EXECUTION_RESOLUTION",
+        "SETTLEMENT"
+      ],
+      "title": "RecoveryKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "event_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/RecoveryKind"
+    },
+    "outcome": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Outcome",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "idempotency_key": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Idempotency Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "event_id",
+    "kind",
+    "outcome",
+    "occurred_at",
+    "evidence_refs",
+    "idempotency_key"
+  ],
+  "title": "RecoveryRequestSubmission",
+  "type": "object"
+}

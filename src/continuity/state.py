@@ -25,6 +25,9 @@ from continuity.models import (
     ExecutionStatus,
     Intent,
     Observation,
+    RecoveryKind,
+    RecoveryRequest,
+    RecoveryRequestStatus,
     StateEvent,
 )
 
@@ -236,6 +239,15 @@ class LifecycleStore:
                 connection.execute("ALTER TABLE reservations ADD COLUMN reserved_at TEXT")
             if "expires_at" not in reservation_columns:
                 connection.execute("ALTER TABLE reservations ADD COLUMN expires_at TEXT")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS recovery_requests ("
+                "request_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, kind TEXT NOT NULL, "
+                "status TEXT NOT NULL, record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS one_pending_recovery_per_kind "
+                "ON recovery_requests(intent_id,kind) WHERE status='PENDING'"
+            )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS decision_snapshots ("
                 "intent_id TEXT PRIMARY KEY, decision_json TEXT NOT NULL)"
@@ -1246,6 +1258,229 @@ class LifecycleStore:
             )
             connection.execute("COMMIT")
             return cursor.rowcount == 1
+
+    @_serialized
+    def submit_recovery_request(self, request: RecoveryRequest) -> tuple[RecoveryRequest, bool]:
+        """Persist a maker's recovery proposal against the current lifecycle state."""
+        encoded = request.model_dump_json()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    "SELECT record_json FROM recovery_requests WHERE request_id=?",
+                    (request.request_id,),
+                ).fetchone()
+                if existing:
+                    saved = RecoveryRequest.model_validate_json(existing["record_json"])
+                    comparable = request.model_copy(update={"requested_at": saved.requested_at})
+                    if saved.model_dump_json() != comparable.model_dump_json():
+                        raise LifecycleConflict("RECOVERY_REQUEST_ID_CONFLICT")
+                    connection.execute("COMMIT")
+                    return saved, False
+                latest = connection.execute(
+                    "SELECT event_json FROM lifecycle_events WHERE intent_id=? "
+                    "ORDER BY sequence DESC LIMIT 1",
+                    (request.intent_id,),
+                ).fetchone()
+                if not latest:
+                    raise LifecycleConflict("INTENT_STATE_NOT_FOUND")
+                prior = StateEvent.model_validate_json(latest["event_json"])
+                if (
+                    prior.next_state != request.expected_previous_state
+                    or prior.correlation_id != request.correlation_id
+                ):
+                    raise LifecycleConflict("RECOVERY_STATE_STALE")
+                claim = connection.execute(
+                    "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
+                    (request.intent_id,),
+                ).fetchone()
+                if not claim or claim["idempotency_key"] != request.idempotency_key:
+                    raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
+                if request.kind == RecoveryKind.EXECUTION_RESOLUTION:
+                    record = connection.execute(
+                        "SELECT record_json FROM execution_records WHERE intent_id=?",
+                        (request.intent_id,),
+                    ).fetchone()
+                    if (
+                        not record
+                        or ExecutionRecord.model_validate_json(record["record_json"]).state.value
+                        != "EXECUTION_UNKNOWN"
+                    ):
+                        raise LifecycleConflict("EXECUTION_NOT_UNKNOWN")
+                try:
+                    connection.execute(
+                        "INSERT INTO recovery_requests("
+                        "request_id,intent_id,kind,status,record_json) "
+                        "VALUES(?,?,?,?,?)",
+                        (
+                            request.request_id,
+                            request.intent_id,
+                            request.kind.value,
+                            request.status.value,
+                            encoded,
+                        ),
+                    )
+                except sqlite3.IntegrityError as error:
+                    raise LifecycleConflict("RECOVERY_ALREADY_PENDING") from error
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+        return request, True
+
+    @_serialized
+    def recovery_requests(self, *, intent_id: str | None = None) -> tuple[RecoveryRequest, ...]:
+        with closing(self._connect()) as connection:
+            if intent_id is None:
+                rows = connection.execute(
+                    "SELECT record_json FROM recovery_requests ORDER BY rowid"
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT record_json FROM recovery_requests WHERE intent_id=? ORDER BY rowid",
+                    (intent_id,),
+                ).fetchall()
+        return tuple(RecoveryRequest.model_validate_json(row["record_json"]) for row in rows)
+
+    @_serialized
+    def recovery_request(self, request_id: str) -> RecoveryRequest | None:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT record_json FROM recovery_requests WHERE request_id=?", (request_id,)
+            ).fetchone()
+        return RecoveryRequest.model_validate_json(row["record_json"]) if row else None
+
+    @_serialized
+    def review_recovery_request(
+        self,
+        request_id: str,
+        *,
+        reviewer: str,
+        approved: bool,
+        reason: str,
+        reviewed_at: datetime,
+    ) -> RecoveryRequest:
+        """Apply or reject a recovery proposal; approval and lifecycle change are atomic."""
+        if not reviewer.strip() or not reason.strip():
+            raise ValueError("reviewer and reason are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT record_json FROM recovery_requests WHERE request_id=?", (request_id,)
+                ).fetchone()
+                if not row:
+                    raise LifecycleConflict("RECOVERY_REQUEST_NOT_FOUND")
+                request = RecoveryRequest.model_validate_json(row["record_json"])
+                expected_status = (
+                    RecoveryRequestStatus.APPLIED if approved else RecoveryRequestStatus.REJECTED
+                )
+                if request.status != RecoveryRequestStatus.PENDING:
+                    if (
+                        request.status == expected_status
+                        and request.reviewed_by == reviewer
+                        and request.review_reason == reason
+                    ):
+                        connection.execute("COMMIT")
+                        return request
+                    raise LifecycleConflict("RECOVERY_REQUEST_ALREADY_REVIEWED")
+                if reviewer == request.requested_by:
+                    raise LifecycleConflict("RECOVERY_SELF_APPROVAL_FORBIDDEN")
+                reviewed = request.model_copy(
+                    update={
+                        "reviewed_by": reviewer,
+                        "reviewed_at": reviewed_at,
+                        "review_reason": reason,
+                    }
+                )
+                if not approved:
+                    reviewed = reviewed.model_copy(
+                        update={"status": RecoveryRequestStatus.REJECTED}
+                    )
+                    self._save_recovery_request(connection, reviewed)
+                    connection.execute("COMMIT")
+                    return reviewed
+
+                latest = connection.execute(
+                    "SELECT event_json FROM lifecycle_events WHERE intent_id=? "
+                    "ORDER BY sequence DESC LIMIT 1",
+                    (request.intent_id,),
+                ).fetchone()
+                prior = StateEvent.model_validate_json(latest["event_json"]) if latest else None
+                if (
+                    prior is None
+                    or prior.next_state != request.expected_previous_state
+                    or prior.correlation_id != request.correlation_id
+                ):
+                    reviewed = reviewed.model_copy(update={"status": RecoveryRequestStatus.STALE})
+                    self._save_recovery_request(connection, reviewed)
+                    connection.execute("COMMIT")
+                    return reviewed
+
+                claim = connection.execute(
+                    "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
+                    (request.intent_id,),
+                ).fetchone()
+                if not claim or claim["idempotency_key"] != request.idempotency_key:
+                    raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
+                if request.kind == RecoveryKind.EXECUTION_RESOLUTION:
+                    record = connection.execute(
+                        "SELECT record_json FROM execution_records WHERE intent_id=?",
+                        (request.intent_id,),
+                    ).fetchone()
+                    if (
+                        not record
+                        or ExecutionRecord.model_validate_json(record["record_json"]).state.value
+                        != "EXECUTION_UNKNOWN"
+                    ):
+                        reviewed = reviewed.model_copy(
+                            update={"status": RecoveryRequestStatus.STALE}
+                        )
+                        self._save_recovery_request(connection, reviewed)
+                        connection.execute("COMMIT")
+                        return reviewed
+
+                event = StateEvent(
+                    event_id=request.event_id,
+                    intent_id=request.intent_id,
+                    correlation_id=request.correlation_id,
+                    previous_state=request.expected_previous_state,
+                    next_state=request.outcome,
+                    occurred_at=request.occurred_at,
+                    source="maker-checker-recovery",
+                    evidence_refs=request.evidence_refs,
+                    recovery_request_id=request.request_id,
+                    requested_by=request.requested_by,
+                    reviewed_by=reviewer,
+                    review_reason=reason,
+                )
+                sequence = self._append_in_transaction(connection, event)
+                if request.outcome in {"FAILED", "SETTLED"}:
+                    connection.execute(
+                        "DELETE FROM reservations WHERE key=? AND intent_id=?",
+                        (request.idempotency_key, request.intent_id),
+                    )
+                reviewed = reviewed.model_copy(
+                    update={
+                        "status": RecoveryRequestStatus.APPLIED,
+                        "applied_sequence": sequence,
+                    }
+                )
+                self._save_recovery_request(connection, reviewed)
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+        return reviewed
+
+    @staticmethod
+    def _save_recovery_request(
+        connection: sqlite3.Connection, request: RecoveryRequest
+    ) -> None:
+        connection.execute(
+            "UPDATE recovery_requests SET status=?,record_json=? WHERE request_id=?",
+            (request.status.value, request.model_dump_json(), request.request_id),
+        )
 
     @_serialized
     def resolve_unknown_execution(self, event: StateEvent, idempotency_key: str) -> int:

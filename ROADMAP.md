@@ -20,13 +20,13 @@ Implemented: optional OIDC JWKS authentication using the RFC 9068 `at+jwt` acces
 
 Implemented: lifecycle events now carry a database-sequence-bound SHA-256 chain. Existing SQLite logs are migrated on first open; later opens reject invalid chains. `continuity verify-lifecycle-log` recomputes the chain and can compare it with an independently stored head hash, which detects tail truncation. This is tamper-evident integrity checking, not tamper-proof storage; a privileged actor can rewrite the database and hashes unless the head is anchored outside it.
 
-Implemented: authenticated API recovery routes use separate execution-resolution and settlement-recording scopes, retain evidence references, attribute the operator, and use the store's atomic reservation release rules. They record operator assertions; the embedding institution remains responsible for independently verifying the referenced evidence.
+Implemented: durable maker-checker API recovery for unknown execution and settlement. Request and review scopes are separate, self-approval is rejected, requests are bound to the expected lifecycle state, and a second principal's approval, the hash-chained lifecycle event, and reservation release commit atomically. The event records the request ID, maker, reviewer, reason, and evidence references. Explicitly scoped break-glass routes remain available. The embedding institution is responsible for source verification and real-person identity binding.
 
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
 - Add institution-controlled snapshot and ledger readers plus provider-specific execution and observation adapters; preserve explicit idempotency and unknown-outcome handling.
-- Bind operator recovery to institution-approved identity, dual control, and source-verification workflows.
+- Bind operator recovery evidence references to source verification and institutional identity lifecycle controls.
 - Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, backups, monitoring, and recovery.
 - Expand the static Vercel workspace into a configured institutional tenant experience only after its API, identity, and data boundaries exist.
 

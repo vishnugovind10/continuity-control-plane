@@ -2,24 +2,13 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "default": "1.1",
+      "default": "1.2",
       "title": "Schema Version",
       "type": "string"
     },
     "event_id": {
       "title": "Event Id",
       "type": "string"
-    },
-    "evidence_refs": {
-      "items": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
-      },
-      "maxItems": 32,
-      "default": [],
-      "title": "Evidence Refs",
-      "type": "array"
     },
     "intent_id": {
       "title": "Intent Id",
@@ -53,6 +42,66 @@
     "source": {
       "title": "Source",
       "type": "string"
+    },
+    "evidence_refs": {
+      "default": [],
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "recovery_request_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Recovery Request Id"
+    },
+    "requested_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Requested By"
+    },
+    "reviewed_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed By"
+    },
+    "review_reason": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Review Reason"
     }
   },
   "required": [

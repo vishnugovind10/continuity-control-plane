@@ -5,7 +5,7 @@ trusted development machine after configuring bearer credentials and the
 trusted mandate signer key:
 
 ```powershell
-$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["evaluate","execute","observe","inspect","execution:resolve","settlement:record","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write","crypto:discover"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["crypto:read","crypto:approve"]}}'
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["evaluate","execute","observe","inspect","execution:resolve:request","settlement:record:request","recovery:read","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write","crypto:discover"]},"local-recovery-reviewer":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["recovery:read","recovery:review"]},"local-approver":{"token":"USE_ANOTHER_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["crypto:read","crypto:approve"]}}'
 $env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
 $env:CONTINUITY_CRYPTO_DISCOVERY_KEYS = '{"scanner-prod":"REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"}'
 $env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
@@ -69,8 +69,12 @@ receive explicit scopes, checked on every route:
 | `execute` | `POST /v1/intents/execute` |
 | `observe` | `POST /v1/observations` |
 | `inspect` | `GET /v1/intents/{intent_id}/state`, `GET /v1/decisions/{intent_id}` |
-| `execution:resolve` | `POST /v1/intents/{intent_id}/resolve-execution` |
-| `settlement:record` | `POST /v1/intents/{intent_id}/record-settlement` |
+| `execution:resolve:request` | `POST /v1/intents/{intent_id}/recovery-requests/execution` |
+| `settlement:record:request` | `POST /v1/intents/{intent_id}/recovery-requests/settlement` |
+| `recovery:read` | `GET /v1/recovery-requests/{request_id}` |
+| `recovery:review` | `POST /v1/recovery-requests/{request_id}/review` |
+| `execution:resolve:breakglass` | `POST /v1/intents/{intent_id}/resolve-execution` |
+| `settlement:record:breakglass` | `POST /v1/intents/{intent_id}/record-settlement` |
 | `reconcile` | `POST /v1/reconciliations` |
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
@@ -105,17 +109,42 @@ the provider, those signed mandate fields are required. The provider is called
 at both authorization checkpoints during execution, so the provider must apply
 its own consistency and freshness rules.
 
-Operator recovery uses separate `execution:resolve` and `settlement:record`
-scopes. Unknown execution resolution accepts only `EXECUTED` or `FAILED`; the
-request must include evidence references and the original idempotency key. A
-verified failure releases the reservation, while a verified execution keeps it
-held pending settlement. Settlement recording accepts only the stored
-`SETTLEMENT_PENDING -> SETTLED` transition and releases the reservation in the
-same transaction. Events are attributed to the authenticated principal and
-retain their evidence references. These routes record an operator's assertion;
-they do not fetch or authenticate the cited source evidence. The embedding
-institution must verify evidence and restrict these scopes to its recovery
-operators. Neither route retries execution.
+The standard recovery workflow separates request and review permissions.
+Execution requests accept only `EXECUTED` or `FAILED`; settlement requests
+propose `SETTLED`. Both require evidence references and the original idempotency
+key. A different authenticated principal must approve with a reason. The
+request is bound to the current lifecycle state; stale requests cannot apply.
+Approval, event append, and any reservation release commit atomically. A
+verified failure releases the reservation, a verified execution keeps it held,
+and settlement releases it only at `SETTLEMENT_PENDING -> SETTLED`. Events
+retain maker and reviewer attribution plus evidence references. These routes
+record operator assertions; they do not fetch or authenticate cited evidence.
+The institution must verify evidence and configure separate maker and reviewer
+identities. The direct `*:breakglass` routes apply the transition with one
+operator and should be granted only under a local emergency policy. Neither
+workflow retries execution.
+
+Example execution-recovery submission:
+
+```json
+{
+  "request_id": "recovery-request-001",
+  "event_id": "recovery-event-001",
+  "kind": "EXECUTION_RESOLUTION",
+  "outcome": "EXECUTED",
+  "occurred_at": "2026-12-12T10:30:00Z",
+  "evidence_refs": ["provider-query-001", "chain-observation-001"],
+  "idempotency_key": "intent-idempotency-001"
+}
+```
+
+The reviewer reads `GET /v1/recovery-requests/recovery-request-001`, verifies
+the cited records in institution-approved source systems, and submits
+`{"decision":"APPROVE","reason":"Provider and independent chain records agree."}`
+to the review route. A rejection uses `decision: "REJECT"` and records the
+reason without changing lifecycle state. Request IDs are idempotent; retrying
+the same request returns the persisted request, while a changed payload or a
+second pending request for the same intent and recovery kind conflicts.
 
 The app refuses construction with a non-fixture `ExecutionAdapter` unless an
 `operational_snapshot_provider` is also configured. This prevents an injected

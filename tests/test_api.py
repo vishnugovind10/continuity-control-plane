@@ -32,6 +32,7 @@ from continuity.models import (
 )
 from continuity.reference_host import build_demo_app
 from continuity.scenarios import NOW, _base
+from continuity.state import LifecycleStore
 
 FULL_SCOPES = frozenset(
     {
@@ -39,8 +40,12 @@ FULL_SCOPES = frozenset(
         "execute",
         "observe",
         "inspect",
-        "execution:resolve",
-        "settlement:record",
+        "execution:resolve:breakglass",
+        "settlement:record:breakglass",
+        "execution:resolve:request",
+        "settlement:record:request",
+        "recovery:read",
+        "recovery:review",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -715,6 +720,227 @@ def test_operator_recovery_routes_require_scopes_and_retain_evidence_references(
     assert state.json()["events"][-1]["source"] == "operator:local-operator"
     assert state.json()["events"][-1]["evidence_refs"] == ["ledger-close-001"]
     assert state.json()["reservation_held"] is False
+
+
+def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> None:
+    class UnknownAdapter(ExecutionAdapter):
+        def execute(self, intent, idempotency_key):
+            return ExecutionReceipt(
+                execution_id=f"exec-{intent.intent_id}",
+                intent_id=intent.intent_id,
+                idempotency_key=idempotency_key,
+                status="UNKNOWN",
+                beneficiary=intent.beneficiary,
+                asset=intent.asset,
+                amount=intent.amount,
+                network_finality=False,
+                observed_at=NOW,
+            )
+
+    maker_token = "recovery-maker-token-with-sufficient-length"
+    reviewer_token = "recovery-reviewer-token-with-sufficient-length"
+    credentials = {
+        "maker": ApiCredential(
+            maker_token,
+            frozenset(
+                {
+                    "execute",
+                    "inspect",
+                    "execution:resolve:breakglass",
+                    "execution:resolve:request",
+                    "settlement:record:request",
+                    "recovery:read",
+                    "recovery:review",
+                }
+            ),
+        ),
+        "reviewer": ApiCredential(
+            reviewer_token, frozenset({"recovery:read", "recovery:review"})
+        ),
+    }
+    intent, mandate = _base("maker-checker-recovery")
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+
+    def snapshot(_identity, _intent):
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, signing_key),
+            trusted_public_key=signing_key.public_key().public_bytes_raw(),
+            available_balance=Decimal("1000"),
+            observation_fresh=True,
+        )
+
+    app, _ = _app(
+        tmp_path,
+        credentials=credentials,
+        execution_adapter=UnknownAdapter(),
+        operational_snapshot_provider=snapshot,
+    )
+    with TestClient(app) as client:
+        executed = client.post(
+            "/v1/intents/execute",
+            json={"intent": intent.model_dump(mode="json"), "idempotency_key": "maker-key"},
+            headers=_authorization(maker_token),
+        )
+        assert executed.json()["state"] == "EXECUTION_UNKNOWN"
+
+        request_payload = {
+            "request_id": "recovery-request-1",
+            "event_id": "recovery-event-1",
+            "kind": "EXECUTION_RESOLUTION",
+            "outcome": "EXECUTED",
+            "occurred_at": NOW.isoformat(),
+            "evidence_refs": ["provider-query-77"],
+            "idempotency_key": "maker-key",
+        }
+        request = client.post(
+            f"/v1/intents/{intent.intent_id}/recovery-requests/execution",
+            json=request_payload,
+            headers=_authorization(maker_token),
+        )
+        assert request.status_code == 200
+        assert request.json()["request"]["status"] == "PENDING"
+        assert request.json()["created"] is True
+        replayed_request = client.post(
+            f"/v1/intents/{intent.intent_id}/recovery-requests/execution",
+            json=request_payload,
+            headers=_authorization(maker_token),
+        )
+        assert replayed_request.status_code == 200
+        assert replayed_request.json()["created"] is False
+        reopened_store = LifecycleStore(app.state.api_service.database_path)
+        try:
+            restored_request = reopened_store.recovery_request("recovery-request-1")
+            assert restored_request is not None
+            assert restored_request.status == "PENDING"
+        finally:
+            reopened_store.close()
+        assert client.get(
+            f"/v1/intents/{intent.intent_id}/state", headers=_authorization(maker_token)
+        ).json()["events"][-1]["next_state"] == "EXECUTION_UNKNOWN"
+
+        self_approval = client.post(
+            "/v1/recovery-requests/recovery-request-1/review",
+            json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
+            headers=_authorization(maker_token),
+        )
+        assert self_approval.status_code == 409
+        review_view = client.get(
+            "/v1/recovery-requests/recovery-request-1",
+            headers=_authorization(reviewer_token),
+        )
+        assert review_view.status_code == 200
+        assert review_view.json()["evidence_refs"] == ["provider-query-77"]
+        assert review_view.json()["requested_by"] == "maker"
+
+        applied = client.post(
+            "/v1/recovery-requests/recovery-request-1/review",
+            json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
+            headers=_authorization(reviewer_token),
+        )
+        assert applied.status_code == 200
+        assert applied.json()["status"] == "APPLIED"
+        state = client.get(
+            f"/v1/intents/{intent.intent_id}/state", headers=_authorization(maker_token)
+        ).json()
+        assert state["events"][-1]["source"] == "maker-checker-recovery"
+        assert state["events"][-1]["evidence_refs"] == ["provider-query-77"]
+        assert state["events"][-1]["recovery_request_id"] == "recovery-request-1"
+        assert state["events"][-1]["requested_by"] == "maker"
+        assert state["events"][-1]["reviewed_by"] == "reviewer"
+        assert (
+            state["events"][-1]["review_reason"]
+            == "The evidence has been independently reviewed."
+        )
+        assert state["reservation_held"] is True
+
+        events = app.state.api_service.store.events(intent.intent_id)
+        app.state.api_service.store.append(
+            StateEvent(
+                event_id="settlement-pending-maker-checker",
+                intent_id=intent.intent_id,
+                correlation_id=events[-1].correlation_id,
+                previous_state="EXECUTED",
+                next_state="SETTLEMENT_PENDING",
+                occurred_at=NOW,
+                source="independent-ledger-observer",
+            )
+        )
+        settlement_request = client.post(
+            f"/v1/intents/{intent.intent_id}/recovery-requests/settlement",
+            json={
+                "request_id": "settlement-request-1",
+                "event_id": "settlement-event-1",
+                "kind": "SETTLEMENT",
+                "outcome": "SETTLED",
+                "occurred_at": NOW.isoformat(),
+                "evidence_refs": ["ledger-close-77"],
+                "idempotency_key": "maker-key",
+            },
+            headers=_authorization(maker_token),
+        )
+        assert settlement_request.status_code == 200
+        settlement_applied = client.post(
+            "/v1/recovery-requests/settlement-request-1/review",
+            json={"decision": "APPROVE", "reason": "Settlement record independently checked."},
+            headers=_authorization(reviewer_token),
+        )
+        assert settlement_applied.status_code == 200
+        assert settlement_applied.json()["status"] == "APPLIED"
+        final_state = client.get(
+            f"/v1/intents/{intent.intent_id}/state", headers=_authorization(maker_token)
+        ).json()
+
+        stale_intent, _ = _base("maker-checker-stale")
+        stale_execution = client.post(
+            "/v1/intents/execute",
+            json={
+                "intent": stale_intent.model_dump(mode="json"),
+                "idempotency_key": "stale-maker-key",
+            },
+            headers=_authorization(maker_token),
+        )
+        assert stale_execution.json()["state"] == "EXECUTION_UNKNOWN"
+        stale_request = client.post(
+            f"/v1/intents/{stale_intent.intent_id}/recovery-requests/execution",
+            json={
+                "request_id": "stale-recovery-request",
+                "event_id": "stale-recovery-event",
+                "kind": "EXECUTION_RESOLUTION",
+                "outcome": "EXECUTED",
+                "occurred_at": NOW.isoformat(),
+                "evidence_refs": ["stale-provider-query"],
+                "idempotency_key": "stale-maker-key",
+            },
+            headers=_authorization(maker_token),
+        )
+        assert stale_request.status_code == 200
+        changed = client.post(
+            f"/v1/intents/{stale_intent.intent_id}/resolve-execution",
+            json={
+                "event_id": "breakglass-resolution-event",
+                "outcome": "FAILED",
+                "occurred_at": NOW.isoformat(),
+                "evidence_refs": ["verified-failure-record"],
+                "idempotency_key": "stale-maker-key",
+            },
+            headers=_authorization(maker_token),
+        )
+        assert changed.status_code == 200
+        stale_review = client.post(
+            "/v1/recovery-requests/stale-recovery-request/review",
+            json={"decision": "APPROVE", "reason": "Reviewed after the state had advanced."},
+            headers=_authorization(reviewer_token),
+        )
+        assert stale_review.status_code == 200
+        assert stale_review.json()["status"] == "STALE"
+
+    assert final_state["events"][-1]["next_state"] == "SETTLED"
+    assert final_state["events"][-1]["evidence_refs"] == ["ledger-close-77"]
+    assert final_state["events"][-1]["recovery_request_id"] == "settlement-request-1"
+    assert final_state["events"][-1]["requested_by"] == "maker"
+    assert final_state["events"][-1]["reviewed_by"] == "reviewer"
+    assert final_state["reservation_held"] is False
 
 
 def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(tmp_path) -> None:

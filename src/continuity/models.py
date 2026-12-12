@@ -376,7 +376,7 @@ class CryptoInventoryAssessment(StrictModel):
 
 
 class StateEvent(StrictModel):
-    schema_version: str = "1.1"
+    schema_version: str = "1.2"
     event_id: str
     intent_id: str
     correlation_id: str | None = None
@@ -387,6 +387,10 @@ class StateEvent(StrictModel):
     evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
         default=(), max_length=32
     )
+    recovery_request_id: str | None = None
+    requested_by: str | None = None
+    reviewed_by: str | None = None
+    review_reason: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def unique_evidence_refs(self) -> StateEvent:
@@ -394,7 +398,116 @@ class StateEvent(StrictModel):
             raise ValueError("event evidence references must not be blank")
         if len(self.evidence_refs) != len(set(self.evidence_refs)):
             raise ValueError("event evidence references must be unique")
+        recovery_fields = (
+            self.recovery_request_id,
+            self.requested_by,
+            self.reviewed_by,
+            self.review_reason,
+        )
+        if self.recovery_request_id and any(not value for value in recovery_fields):
+            raise ValueError(
+                "reviewed recovery events require request, maker, reviewer, and reason"
+            )
+        if any(value is not None and not value.strip() for value in recovery_fields):
+            raise ValueError("recovery event metadata must not be blank")
         return self
+
+
+class RecoveryKind(StrEnum):
+    EXECUTION_RESOLUTION = "EXECUTION_RESOLUTION"
+    SETTLEMENT = "SETTLEMENT"
+
+
+class RecoveryRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPLIED = "APPLIED"
+    REJECTED = "REJECTED"
+    STALE = "STALE"
+
+
+class RecoveryRequest(StrictModel):
+    request_id: str = Field(min_length=1, max_length=256)
+    intent_id: str = Field(min_length=1, max_length=256)
+    kind: RecoveryKind
+    event_id: str = Field(min_length=1, max_length=256)
+    expected_previous_state: str = Field(min_length=1, max_length=64)
+    outcome: str = Field(min_length=1, max_length=64)
+    occurred_at: datetime
+    evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
+        min_length=1, max_length=32
+    )
+    idempotency_key: str = Field(min_length=1, max_length=256)
+    correlation_id: str | None = None
+    requested_by: str = Field(min_length=1, max_length=256)
+    requested_at: datetime
+    status: RecoveryRequestStatus = RecoveryRequestStatus.PENDING
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_reason: str | None = None
+    applied_sequence: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_recovery_transition(self) -> RecoveryRequest:
+        expected = {
+            RecoveryKind.EXECUTION_RESOLUTION: {
+                "EXECUTION_UNKNOWN": {"EXECUTED", "FAILED"}
+            },
+            RecoveryKind.SETTLEMENT: {"SETTLEMENT_PENDING": {"SETTLED"}},
+        }
+        if self.outcome not in expected[self.kind].get(self.expected_previous_state, set()):
+            raise ValueError("recovery outcome is not valid for the expected lifecycle state")
+        if len(self.evidence_refs) != len(set(self.evidence_refs)):
+            raise ValueError("recovery evidence references must be unique")
+        if any(not reference.strip() for reference in self.evidence_refs):
+            raise ValueError("recovery evidence references must not be blank")
+        if any(
+            not value.strip()
+            for value in (
+                self.request_id,
+                self.intent_id,
+                self.event_id,
+                self.expected_previous_state,
+                self.outcome,
+                self.idempotency_key,
+                self.requested_by,
+            )
+        ):
+            raise ValueError("recovery request identifiers and actors must not be blank")
+        return self
+
+
+class RecoveryRequestSubmission(StrictModel):
+    request_id: str = Field(min_length=1, max_length=256)
+    event_id: str = Field(min_length=1, max_length=256)
+    kind: RecoveryKind
+    outcome: str = Field(min_length=1, max_length=64)
+    occurred_at: datetime
+    evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
+        min_length=1, max_length=32
+    )
+    idempotency_key: str = Field(min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def reject_blank_values(self) -> RecoveryRequestSubmission:
+        if any(
+            not value.strip()
+            for value in (
+                self.request_id,
+                self.event_id,
+                self.outcome,
+                self.idempotency_key,
+                *self.evidence_refs,
+            )
+        ):
+            raise ValueError("recovery request identifiers and evidence must not be blank")
+        if len(self.evidence_refs) != len(set(self.evidence_refs)):
+            raise ValueError("recovery evidence references must be unique")
+        return self
+
+
+class RecoveryReviewRequest(StrictModel):
+    decision: Literal["APPROVE", "REJECT"]
+    reason: str = Field(min_length=10, max_length=2000)
 
 
 class CustomerProfile(StrictModel):
