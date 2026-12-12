@@ -109,6 +109,40 @@ the provider, those signed mandate fields are required. The provider is called
 at both authorization checkpoints during execution, so the provider must apply
 its own consistency and freshness rules.
 
+For an HTTP-backed source, `continuity.adapters.HttpJsonOperationalSnapshotProvider`
+posts the authenticated principal, tenant, intent and canonical intent digest to
+an operator-owned HTTPS endpoint. The response must echo those identity and
+intent bindings and provide a typed snapshot. The adapter checks those bindings,
+limits response size, disables redirects, rejects public plain HTTP, and pins
+the mandate verification key supplied by server-side configuration. Keep its
+bearer token and pinned key in the host's secret/configuration system. The source
+service must enforce tenant authorization and return fresh, internally
+consistent authority and economic state. This generic transport does not
+authenticate the source's underlying systems or make external reads atomic.
+
+```python
+from continuity.adapters import HttpJsonOperationalSnapshotProvider
+
+snapshot_provider = HttpJsonOperationalSnapshotProvider(
+    endpoint="https://authority.internal/v1/continuity/snapshot",
+    bearer_token=load_secret("CONTINUITY_SNAPSHOT_SERVICE_TOKEN"),
+    trusted_mandate_public_key=bytes.fromhex(load_config("CONTINUITY_MANDATE_PUBLIC_KEY")),
+)
+app = create_app(
+    credentials=credentials,
+    trusted_public_key=snapshot_provider.trusted_mandate_public_key,
+    operational_snapshot_provider=snapshot_provider,
+    execution_adapter=execution_adapter,
+)
+```
+
+The snapshot endpoint contract is an object with `tenant_id`, `principal_id`,
+`intent_id`, `intent_digest`, and `snapshot`. The snapshot includes `mandate`,
+`mandate_signature`, `trusted_public_key` (64 hex characters), and the economic
+and observation fields documented by `OperationalSnapshot`. The returned key
+must equal the configured pin. Timeouts and invalid responses fail closed at the
+gateway before dispatch.
+
 The standard recovery workflow separates request and review permissions.
 Execution requests accept only `EXECUTED` or `FAILED`; settlement requests
 propose `SETTLED`. Both require evidence references and the original idempotency

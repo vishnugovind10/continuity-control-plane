@@ -24,6 +24,8 @@ Implemented: durable maker-checker API recovery for unknown execution and settle
 
 Implemented: ordered provider failover is allowed only after an adapter explicitly proves that its request was not accepted. Ambiguous outcomes such as timeouts stop failover and remain `EXECUTION_UNKNOWN`; see `docs/implementation/EXECUTION_GATEWAY.md`.
 
+Implemented: `HttpJsonOperationalSnapshotProvider` fetches bounded, tenant/principal/intent-bound snapshots over HTTPS, validates the returned contract, and requires the mandate key to match a host-configured Ed25519 pin. This is a transport integration; institution-owned source authentication, source consistency, and deployment operations remain the host's responsibility.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
