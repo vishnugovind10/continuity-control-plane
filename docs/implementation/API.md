@@ -78,6 +78,12 @@ The identity provider must issue tokens conforming to the
 [RFC 9068 JWT access-token profile](https://www.rfc-editor.org/rfc/rfc9068.html);
 ID tokens and generic signed JWTs are rejected.
 
+This verifies signed access tokens and enforces issuer, audience, expiry,
+scope, and tenant claims. Tenant database files remain a local application
+partition, and this is not a hardened multi-tenant production boundary. See the
+[PyJWT API reference](https://pyjwt.readthedocs.io/en/stable/api.html) for the
+JWKS client and JWT validation behavior.
+
 ## Browser client access
 
 The Vercel workspace can connect to an institution-operated API for readiness
@@ -121,11 +127,13 @@ This enables browser access but does not create an API deployment. The API must
 still be deployed and reachable by the user's browser, with its own identity,
 snapshot, storage, and network controls.
 
-This verifies signed access tokens and enforces issuer, audience, expiry,
-scope, and tenant claims. Tenant database files remain a local application
-partition, and this is not a hardened multi-tenant production boundary. See the
-[PyJWT API reference](https://pyjwt.readthedocs.io/en/stable/api.html) for the
-JWKS client and JWT validation behavior.
+On POSIX, the API creates SQLite database files with owner-only `0600` mode.
+The supplied container also starts with `umask 077`, protecting transient SQLite
+journals and other files created by the process. Hosts launching Uvicorn directly
+must set an equivalent restrictive umask before startup. These filesystem
+controls protect against other unprivileged local users; they do not isolate
+tenants from the API process, its operating-system identity, or storage
+administrators.
 
 All operational routes require `Authorization: Bearer <token>`. Credentials
 receive explicit scopes, checked on every route:

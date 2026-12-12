@@ -15,4 +15,4 @@ RUN python -m pip install --no-cache-dir --no-compile . \
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "continuity.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+CMD ["sh", "-c", "umask 077 && exec uvicorn continuity.api:app --host 0.0.0.0 --port 8000 --proxy-headers"]

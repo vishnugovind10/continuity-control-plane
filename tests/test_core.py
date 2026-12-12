@@ -1,5 +1,7 @@
 import json
+import os
 import sqlite3
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -953,6 +955,16 @@ def test_lifecycle_store_is_durable_ordered_and_replay_safe(tmp_path: Path) -> N
 
     reopened = LifecycleStore(path)
     assert reopened.events("intent-1") == (validated, authorized)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission semantics")
+def test_lifecycle_database_is_owner_read_write_only(tmp_path: Path) -> None:
+    path = tmp_path / "private-lifecycle.sqlite3"
+    store = LifecycleStore(path)
+    try:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    finally:
+        store.close()
 
 
 def test_lifecycle_store_migrates_legacy_provider_receipt_status(tmp_path: Path) -> None:

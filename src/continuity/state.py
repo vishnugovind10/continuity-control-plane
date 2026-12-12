@@ -75,6 +75,13 @@ class LifecycleStore:
         self.path = (
             f"file:continuity-{id(self)}?mode=memory&cache=shared" if self._uri else str(path)
         )
+        if not self._uri and os.name == "posix":
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(self.path, flags, 0o600)
+            try:
+                os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
         self._anchor = self._connect() if self._uri else None
         self._initialize()
 

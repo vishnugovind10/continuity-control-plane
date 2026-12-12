@@ -88,6 +88,11 @@ database. Promotion or recovery cutover remains an operator-controlled action.
 The image runs as UID 10001. Compose enables a read-only root filesystem,
 drops Linux capabilities, blocks privilege escalation, limits writable
 temporary storage, and publishes no network port beyond local loopback. The
+container process uses `umask 077`, and SQLite database files are created with
+owner-only `0600` permissions on POSIX. For hosts that launch Uvicorn directly,
+set an equivalent restrictive umask so transient journal files receive the same
+protection. This protects against other unprivileged local users; all tenants
+still share the API process and its operating-system identity. The
 health check uses `/ready`, which verifies authentication/key configuration
 and SQLite initialization. The container can configure the existing
 tenant-bound operational snapshot and ledger HTTP readers with these paired
