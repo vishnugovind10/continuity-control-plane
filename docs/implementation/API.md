@@ -84,10 +84,39 @@ is available at `/docs` and `/openapi.json`.
 its lifecycle and receipt in the configured SQLite store. The API accepts
 economic snapshot fields in the request and observations through
 `POST /v1/observations`; those values are caller-supplied assertions in this
-reference deployment. Reconciliation accepts a typed ledger entry and uses
-stored observations for the intent resource and domain. Evidence retrieval is
-limited to the checked-in synthetic scenarios; the API does not persist
-arbitrary evidence bundles created by reconciliation requests.
+reference mode. An embedding service can inject an
+`operational_snapshot_provider` into `create_app`; it receives the verified
+`ApiIdentity` and validated `Intent`, and must return the mandate, signature,
+trusted key and economic/observation inputs from institution-controlled
+sources. When configured, this provider replaces every decision-state field in
+the request body; `mandate` and `mandate_signature` may then be omitted. Without
+the provider, those signed mandate fields are required. The provider is called
+at both authorization checkpoints during
+execution, so the provider must apply its own consistency and freshness rules.
+For example:
+
+```python
+from continuity.api import ApiIdentity, create_app
+from continuity.gateway import OperationalSnapshot
+from continuity.models import Intent
+
+
+def load_operational_snapshot(identity: ApiIdentity, intent: Intent) -> OperationalSnapshot:
+    # Read and validate this tenant's mandate, exposure, liquidity and observations
+    # through institution-controlled services; never trust values from the request.
+    raise NotImplementedError("connect institution-controlled source services")
+
+
+app = create_app(operational_snapshot_provider=load_operational_snapshot)
+```
+
+The provider is an in-process integration boundary, not a bundled institutional
+connector. The included deployment factory does not configure one from
+environment variables, and this API still uses the fixture execution adapter.
+Reconciliation accepts a typed ledger entry and uses stored observations for
+the intent resource and domain. Evidence retrieval is limited to the checked-in
+synthetic scenarios; the API does not persist arbitrary evidence bundles
+created by reconciliation requests.
 
 The crypto inventory endpoints persist versioned snapshots and expose their
 application-level history. Updates require the current `expected_revision`;

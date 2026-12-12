@@ -94,6 +94,9 @@ class ApiIdentity:
     scopes: frozenset[str]
 
 
+OperationalSnapshotProvider = Callable[[ApiIdentity, Intent], OperationalSnapshot]
+
+
 class JwtKeyUnavailable(RuntimeError):
     """The configured identity provider's JWKS endpoint cannot be reached."""
 
@@ -177,8 +180,8 @@ class JwtAccessTokenAuthenticator:
 
 class IntentRequest(StrictModel):
     intent: Intent
-    mandate: Mandate
-    mandate_signature: SignatureEnvelope
+    mandate: Mandate | None = None
+    mandate_signature: SignatureEnvelope | None = None
     mandate_chain: tuple[Mandate, ...] = ()
     mandate_chain_signatures: tuple[SignatureEnvelope, ...] = ()
     current_exposure: Decimal = Field(default=Decimal("0"), ge=0)
@@ -216,7 +219,9 @@ class ApiService:
     tenant_stores: dict[str, LifecycleStore]
     tenant_store_lock: RLock
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None
+    operational_snapshot_provider: OperationalSnapshotProvider | None = None
     actor_id: str | None = None
+    identity: ApiIdentity | None = None
 
     def authenticate(self, token: str) -> ApiIdentity | None:
         if self.jwt_authenticator is not None:
@@ -260,6 +265,17 @@ class ApiService:
                 store.close()
 
     def snapshot(self, request: IntentRequest) -> OperationalSnapshot:
+        if self.operational_snapshot_provider is not None:
+            if self.identity is None:
+                raise RuntimeError("authenticated identity is required for an operational snapshot")
+            return self.operational_snapshot_provider(self.identity, request.intent)
+        if request.mandate is None or request.mandate_signature is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "mandate and signature are required without an operational snapshot provider"
+                ),
+            )
         observations = self.store.observations(
             subjects=(request.intent.resource_id, request.intent.domain)
         )
@@ -355,6 +371,7 @@ def _create_service(
     clock: Callable[[], datetime],
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
+    operational_snapshot_provider: OperationalSnapshotProvider | None = None,
 ) -> ApiService:
     credentials = dict(credentials or {})
     if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
@@ -390,6 +407,7 @@ def _create_service(
         tenant_stores={"default": store},
         tenant_store_lock=RLock(),
         jwt_authenticator=jwt_authenticator,
+        operational_snapshot_provider=operational_snapshot_provider,
     )
 
 
@@ -401,6 +419,7 @@ def create_app(
     clock: Callable[[], datetime] | None = None,
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
+    operational_snapshot_provider: OperationalSnapshotProvider | None = None,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if (credentials is None) != (trusted_public_key is None):
@@ -427,6 +446,7 @@ def create_app(
             clock=clock or (lambda: datetime.now(UTC)),
             trusted_discovery_keys=trusted_discovery_keys,
             jwt_authenticator=jwt_authenticator,
+            operational_snapshot_provider=operational_snapshot_provider,
         )
         if credentials is not None and trusted_public_key is not None
         else None
@@ -473,7 +493,11 @@ def create_app(
                     detail="token lacks required scope",
                 )
             tenant_service = service.for_tenant(identity.tenant_id)
-            return replace(tenant_service, actor_id=identity.principal_id)
+            return replace(
+                tenant_service,
+                actor_id=identity.principal_id,
+                identity=identity,
+            )
 
         return authorize
 

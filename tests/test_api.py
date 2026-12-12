@@ -1,6 +1,7 @@
 import base64
 import json
 import threading
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import time
 
@@ -18,6 +19,7 @@ from continuity.api import (
     create_app,
 )
 from continuity.engine import canonical_json, sign_mandate
+from continuity.gateway import OperationalSnapshot
 from continuity.models import (
     CryptoDiscoveryReport,
     CryptoInventoryRecord,
@@ -45,7 +47,14 @@ FULL_SCOPES = frozenset(
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
 
 
-def _app(tmp_path, *, credentials=None, trusted_discovery_keys=None, jwt_authenticator=None):
+def _app(
+    tmp_path,
+    *,
+    credentials=None,
+    trusted_discovery_keys=None,
+    jwt_authenticator=None,
+    operational_snapshot_provider=None,
+):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
     configured = (
         credentials
@@ -59,6 +68,7 @@ def _app(tmp_path, *, credentials=None, trusted_discovery_keys=None, jwt_authent
         clock=lambda: NOW,
         trusted_discovery_keys=trusted_discovery_keys,
         jwt_authenticator=jwt_authenticator,
+        operational_snapshot_provider=operational_snapshot_provider,
     )
     return app, key
 
@@ -451,6 +461,58 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         restored = client.get(f"/v1/intents/{intent.intent_id}/state", headers=headers)
         assert restored.status_code == 200
         assert restored.json()["reservation_held"] is True
+
+
+def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(tmp_path) -> None:
+    token = "institutional-decision-token-with-more-than-32-characters"
+    credentials = {
+        "institutional-client": ApiCredential(
+            token, frozenset({"evaluate"}), tenant_id="institution-a"
+        )
+    }
+    intent, mandate = _base("institutional-snapshot")
+    signing_key = Ed25519PrivateKey.generate()
+    snapshot_calls = []
+
+    def trusted_snapshot(identity, requested_intent):
+        snapshot_calls.append((identity, requested_intent))
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, signing_key),
+            trusted_public_key=signing_key.public_key().public_bytes_raw(),
+            current_exposure=Decimal("95"),
+            institutional_limit=Decimal("100"),
+            available_balance=Decimal("1000"),
+            required_resource_access=True,
+            observation_fresh=True,
+        )
+
+    app, _ = _app(
+        tmp_path,
+        credentials=credentials,
+        operational_snapshot_provider=trusted_snapshot,
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/intents/evaluate",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "current_exposure": "0",
+                "institutional_limit": "1000000",
+                "available_balance": "1000000",
+                "required_resource_access": False,
+            },
+            headers=_authorization(token),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "NO_GO"
+    assert "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED" in response.json()["reason_codes"]
+    assert len(snapshot_calls) == 1
+    identity, received_intent = snapshot_calls[0]
+    assert identity.principal_id == "institutional-client"
+    assert identity.tenant_id == "institution-a"
+    assert received_intent.intent_id == intent.intent_id
 
 
 def test_crypto_inventory_assessment_is_scoped_and_reports_completeness_only(tmp_path) -> None:
