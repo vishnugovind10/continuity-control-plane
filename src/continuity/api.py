@@ -167,6 +167,7 @@ API_SCOPES = frozenset(
         "reconcile",
         "evidence:read",
         "evidence:verify",
+        "audit:anchor",
         "crypto:assess",
         "crypto:read",
         "crypto:write",
