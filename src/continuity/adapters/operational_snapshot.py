@@ -154,7 +154,9 @@ class HttpJsonOperationalSnapshotProvider:
             institutional_limit=snapshot.institutional_limit,
             available_balance=snapshot.available_balance,
             required_resource_access=snapshot.required_resource_access,
-            observation_fresh=snapshot.observation_fresh,
+            # A provider-supplied boolean is not freshness evidence. The gateway
+            # derives freshness from the timestamped, source-attributed records.
+            observation_fresh=False,
             crypto_negotiated=snapshot.crypto_negotiated,
             require_hybrid=snapshot.require_hybrid,
             mandate_chain=snapshot.mandate_chain,

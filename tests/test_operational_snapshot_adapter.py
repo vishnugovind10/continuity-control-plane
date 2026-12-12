@@ -138,6 +138,22 @@ def test_http_snapshot_provider_rejects_unpinned_mandate_key() -> None:
         provider(Identity(), intent)
 
 
+def test_http_snapshot_provider_does_not_trust_freshness_boolean_without_evidence() -> None:
+    intent, mandate = _base("snapshot-boolean-freshness")
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("4f" * 32))
+    response = _response(intent, mandate, signing_key)
+    response["snapshot"]["observation_fresh"] = True
+    response["snapshot"]["observations"] = []
+    provider, _ = _provider(response)
+
+    snapshot = provider(Identity(), intent)
+
+    assert snapshot.observation_fresh is False
+    assert snapshot.observations == ()
+
+
 @pytest.mark.parametrize(
     "endpoint",
     ("http://authority.example/snapshot", "https://user:pass@authority.example/snapshot"),

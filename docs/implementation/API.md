@@ -313,7 +313,10 @@ The snapshot endpoint contract is an object with `tenant_id`, `principal_id`,
 `mandate_signature`, `trusted_public_key` (64 hex characters), and the economic
 and observation fields documented by `OperationalSnapshot`. The returned key
 must equal the configured pin. Timeouts and invalid responses fail closed at the
-gateway before dispatch.
+gateway before dispatch. For the HTTPS provider, a supplied `observation_fresh`
+boolean is ignored: freshness is computed from the included timestamped,
+source-attributed observation records and configured age, clock-skew and source
+quorum limits. An empty observation list cannot satisfy a fresh-evidence check.
 
 For authenticated reconciliation, inject a tenant-aware
 `HttpJsonInstitutionalLedgerReader.get_entry` as
