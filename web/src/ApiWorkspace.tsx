@@ -50,25 +50,40 @@ const defaultConnectionSettings: ConnectionSettings = {
   scopes: "openid evaluate",
 };
 
+function buildConnectionSettings(): ConnectionSettings {
+  return {
+    apiUrl: import.meta.env.VITE_CONTINUITY_API_URL?.trim() ?? "",
+    issuer: import.meta.env.VITE_CONTINUITY_OIDC_ISSUER?.trim() ?? "",
+    clientId: import.meta.env.VITE_CONTINUITY_OIDC_CLIENT_ID?.trim() ?? "",
+    resource: import.meta.env.VITE_CONTINUITY_OIDC_RESOURCE?.trim() ?? "",
+    scopes:
+      import.meta.env.VITE_CONTINUITY_OIDC_SCOPES?.trim() ||
+      defaultConnectionSettings.scopes,
+  };
+}
+
 function loadConnectionSettings(): ConnectionSettings {
+  const defaults = buildConnectionSettings();
   try {
     const raw = sessionStorage.getItem(CONNECTION_SETTINGS_KEY);
-    if (!raw) return defaultConnectionSettings;
+    if (!raw) return defaults;
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return defaultConnectionSettings;
+    if (typeof parsed !== "object" || parsed === null) return defaults;
     const settings = parsed as Partial<ConnectionSettings>;
     return {
-      apiUrl: typeof settings.apiUrl === "string" ? settings.apiUrl : "",
-      issuer: typeof settings.issuer === "string" ? settings.issuer : "",
-      clientId: typeof settings.clientId === "string" ? settings.clientId : "",
-      resource: typeof settings.resource === "string" ? settings.resource : "",
+      apiUrl: typeof settings.apiUrl === "string" ? settings.apiUrl : defaults.apiUrl,
+      issuer: typeof settings.issuer === "string" ? settings.issuer : defaults.issuer,
+      clientId:
+        typeof settings.clientId === "string" ? settings.clientId : defaults.clientId,
+      resource:
+        typeof settings.resource === "string" ? settings.resource : defaults.resource,
       scopes:
         typeof settings.scopes === "string"
           ? settings.scopes
-          : defaultConnectionSettings.scopes,
+          : defaults.scopes,
     };
   } catch {
-    return defaultConnectionSettings;
+    return defaults;
   }
 }
 

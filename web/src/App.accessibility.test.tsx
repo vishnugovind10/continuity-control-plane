@@ -47,6 +47,7 @@ describe("workspace keyboard interaction", () => {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("labels scenario rows and contains, escapes, and restores dialog focus", async () => {
@@ -203,6 +204,23 @@ describe("workspace keyboard interaction", () => {
       "https://api.institution.example",
     );
     expect(container.querySelector<HTMLInputElement>("input[type='password']")?.value).toBe("");
+  });
+
+  it("uses optional public Vite settings as first-visit defaults", async () => {
+    vi.stubEnv("VITE_CONTINUITY_API_URL", "https://api.build.example");
+    vi.stubEnv("VITE_CONTINUITY_OIDC_ISSUER", "https://identity.build.example/tenant");
+    vi.stubEnv("VITE_CONTINUITY_OIDC_CLIENT_ID", "build-operator-spa");
+    vi.stubEnv("VITE_CONTINUITY_OIDC_RESOURCE", "https://api.build.example/resource");
+    vi.stubEnv("VITE_CONTINUITY_OIDC_SCOPES", "openid evaluate inspect");
+    await act(async () => {
+      root.render(<ApiWorkspace />);
+    });
+    const inputs = container.querySelectorAll<HTMLInputElement>("input");
+    expect(inputs[0].value).toBe("https://api.build.example");
+    expect(inputs[1].value).toBe("https://identity.build.example/tenant");
+    expect(inputs[2].value).toBe("build-operator-spa");
+    expect(inputs[3].value).toBe("https://api.build.example/resource");
+    expect(inputs[4].value).toBe("openid evaluate inspect");
   });
 
   it("discards an OIDC response if the configured API origin changes", async () => {

@@ -95,6 +95,17 @@ the corresponding preflight, with `Authorization` and `Content-Type` headers.
 Cookie credentials are disabled. The workspace checks `/ready` and calls
 `POST /v1/intents/evaluate`; it does not expose the execution endpoint.
 
+To prefill the workspace for an institution's Vercel deployment, set the
+optional public build variables shown in [`web/.env.example`](../../web/.env.example):
+`VITE_CONTINUITY_API_URL`, `VITE_CONTINUITY_OIDC_ISSUER`,
+`VITE_CONTINUITY_OIDC_CLIENT_ID`, `VITE_CONTINUITY_OIDC_RESOURCE`, and
+`VITE_CONTINUITY_OIDC_SCOPES`. Vite embeds these values in browser JavaScript;
+they are public configuration, not secrets. Never set API tokens, client
+secrets, private keys, or other credentials as `VITE_*` values. Configure the
+variables in the Vercel project's environment settings and redeploy to apply
+them. Previously saved tab-session settings take precedence over new build
+defaults until that tab's session storage is cleared.
+
 The Live API page uses the institution's OIDC discovery metadata and
 authorization-code flow with PKCE S256. Register the exact callback displayed
 in the page (the production site uses
