@@ -194,9 +194,29 @@ class ExecutionGateway:
         )
         return decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})
 
+    def _snapshot_unavailable(self, intent: Intent) -> Decision:
+        return Decision(
+            decision_id=f"decision-{intent.intent_id}",
+            intent_id=intent.intent_id,
+            outcome=DecisionKind.ABSTAIN,
+            reason_codes=("OPERATIONAL_SNAPSHOT_UNAVAILABLE",),
+            evaluated_at=self.clock(),
+            expires_at=intent.expires_at,
+        )
+
+    def _load_snapshot(self) -> OperationalSnapshot | None:
+        try:
+            snapshot = self.snapshots()
+        except Exception:
+            return None
+        return snapshot if isinstance(snapshot, OperationalSnapshot) else None
+
     def evaluate_request(self, intent: Intent) -> Decision:
         """Evaluate one intent against the gateway's current configured snapshot."""
-        return self._decision(intent, self.snapshots())
+        snapshot = self._load_snapshot()
+        if snapshot is None:
+            return self._snapshot_unavailable(intent)
+        return self._decision(intent, snapshot)
 
     def _reject(
         self,
@@ -213,9 +233,7 @@ class ExecutionGateway:
             claim_generation=claim_generation,
         )
 
-    def _completion_events(
-        self, record: ExecutionRecord
-    ) -> tuple[tuple[StateEvent, ...], bool]:
+    def _completion_events(self, record: ExecutionRecord) -> tuple[tuple[StateEvent, ...], bool]:
         history = self.lifecycle.events(record.intent_id)
         current = history[-1].next_state if history else "CREATED"
         intent = Intent.model_construct(
@@ -349,7 +367,14 @@ class ExecutionGateway:
             "execution-gateway:intent-validation",
             claim_generation,
         )
-        snapshot = self.snapshots()
+        snapshot = self._load_snapshot()
+        if snapshot is None:
+            return self._reject(
+                intent,
+                idempotency_key,
+                self._snapshot_unavailable(intent),
+                claim_generation,
+            )
         decision = self._decision(intent, snapshot)
         if decision.outcome != DecisionKind.GO:
             return self._reject(intent, idempotency_key, decision, claim_generation)
@@ -392,7 +417,14 @@ class ExecutionGateway:
                 }
             )
             return self._reject(intent, idempotency_key, denied, claim_generation)
-        latest = self.snapshots()
+        latest = self._load_snapshot()
+        if latest is None:
+            return self._reject(
+                intent,
+                idempotency_key,
+                self._snapshot_unavailable(intent),
+                claim_generation,
+            )
         decision = self._decision(intent, latest)
         if decision.outcome != DecisionKind.GO:
             return self._reject(intent, idempotency_key, decision, claim_generation)

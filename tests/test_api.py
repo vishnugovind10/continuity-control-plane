@@ -687,6 +687,49 @@ def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(
         assert len(snapshot_calls) == 2
 
 
+@pytest.mark.parametrize("failure_call", [1, 2])
+def test_snapshot_provider_failure_abstains_without_leaking_reservation(
+    tmp_path, failure_call
+) -> None:
+    intent, mandate = _base(f"snapshot-outage-{failure_call}")
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    calls = 0
+
+    def snapshot_provider(_identity, _intent):
+        nonlocal calls
+        calls += 1
+        if calls == failure_call:
+            raise TimeoutError("trusted ledger unavailable")
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, signing_key),
+            trusted_public_key=signing_key.public_key().public_bytes_raw(),
+            available_balance=Decimal("1000"),
+            observation_fresh=True,
+        )
+
+    app, _ = _app(tmp_path / str(failure_call), operational_snapshot_provider=snapshot_provider)
+    with TestClient(app) as client:
+        result = client.post(
+            "/v1/intents/execute",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "idempotency_key": f"snapshot-outage-key-{failure_call}",
+            },
+            headers=_authorization(),
+        )
+        state = client.get(f"/v1/intents/{intent.intent_id}/state", headers=_authorization())
+
+    assert result.status_code == 200
+    assert result.json()["state"] == "REJECTED"
+    assert result.json()["decision"]["outcome"] == "ABSTAIN"
+    assert result.json()["decision"]["reason_codes"] == ["OPERATIONAL_SNAPSHOT_UNAVAILABLE"]
+    assert state.status_code == 200
+    assert state.json()["reservation_held"] is False
+    assert state.json()["events"][-1]["next_state"] == "REJECTED"
+    assert calls == failure_call
+
+
 def test_crypto_inventory_assessment_is_scoped_and_reports_completeness_only(tmp_path) -> None:
     credentials = {
         "inventory-reader": ApiCredential(
