@@ -138,6 +138,20 @@ integration development and is not deployed by the static Vercel workspace.
 
 An adapter should accept an immutable, validated intent and idempotency key, return a typed receipt, preserve unknown outcomes, and report its own finality semantics. A separate observation source should report external state with source identity, timestamp, freshness and provenance. Map external data into the versioned contracts in `schemas/`; do not make the fixture adapter appear to be a vendor integration.
 
+The optional `continuity.adapters.HttpJsonExecutionAdapter` is a generic HTTPS JSON transport for embedding hosts. It sends one `POST` containing the validated intent and idempotency key, with the same key in the `Idempotency-Key` header, and validates the response as an `ExecutionReceipt`. Use it only with a provider endpoint that guarantees idempotent handling for that key and rejects reuse with changed intent data. The adapter does not retry or follow redirects; HTTP errors, timeouts and invalid responses remain unresolved and the gateway records `EXECUTION_UNKNOWN`. Plain HTTP is limited to loopback development. This is a transport contract, not a vendor integration or a production-ready provider connection.
+
+```python
+from continuity.adapters import HttpJsonExecutionAdapter
+from continuity.api import create_app
+
+app = create_app(execution_adapter=HttpJsonExecutionAdapter(
+    "https://provider.example/execute",
+    bearer_token="load-this-from-your-secret-manager",
+))
+```
+
+The endpoint and token above are placeholders; configure them from trusted server-side settings, never from a browser or public environment variable.
+
 This repository does not provide production identity lifecycle management, live adapters, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The API supports local static bearer tokens or configured JWT access-token verification, credential-bound SQLite tenant files, and injectable operational-snapshot and execution-adapter interfaces. The default reference mode accepts caller-supplied economic snapshots and uses a fixture adapter; embedding services can replace these with server-side authority, economic state, and provider execution. Tenant files are an application partition, not a hardened boundary; do not expose the API as a production financial service.
 
 When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.
