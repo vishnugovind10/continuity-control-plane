@@ -50,6 +50,8 @@ Compose service. It binds to loopback, persists SQLite data in a named volume,
 and defaults to the fixture execution adapter. See
 [`docs/implementation/CONTAINER.md`](docs/implementation/CONTAINER.md) for
 setup and the deployment boundary; it is not a production asset-execution API.
+Institutions can follow the [tenant onboarding guide](docs/implementation/TENANT_ONBOARDING.md)
+and start from the sanitized [integrated environment template](examples/deployments/integrated.env.example).
 
 Run it locally with Node.js 20 or newer:
 

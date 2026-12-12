@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Validate container configuration
         run: docker compose --env-file .env.example config --quiet
+      - name: Validate integrated tenant template
+        run: docker compose --env-file examples/deployments/integrated.env.example config --quiet
       - name: Build API reference image
         run: docker build --tag continuity-control-plane:ci .
       - uses: actions/setup-python@v7

@@ -46,6 +46,8 @@ Implemented: authenticated `GET /v1/audit/checkpoint` returns a consistent, veri
 
 Implemented: `continuity anchor-checkpoint` polls that endpoint and appends changed heads to a separate SQLite archive with per-tenant hash chaining, idempotent duplicate handling, regression checks, and an offline verifier. The institution still supplies and protects independently controlled archive storage and schedules the job.
 
+Implemented: institution tenant onboarding guidance now walks through OIDC and scope provisioning, required source adapters, Vercel SPA connection, audit-job setup, and operational verification. A sanitized integrated environment template is validated in CI with Compose; its secret placeholders must be replaced from institution-managed configuration.
+
 Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
 
 ## Next implementation priorities

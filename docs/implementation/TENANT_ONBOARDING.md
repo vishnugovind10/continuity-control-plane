@@ -1,0 +1,116 @@
+# Institution tenant onboarding
+
+This guide connects one institution's identity provider and source services to
+the Vercel evaluation workspace. Continuity does not host the institution API.
+The public Vercel site is a static client; deploy the API in the institution's
+own environment. The included Compose host is a local integration reference
+with SQLite, not a hardened production service.
+
+## 1. Provision the tenant and API
+
+Copy [`integrated.env.example`](../../examples/deployments/integrated.env.example)
+to an institution-controlled configuration store. Replace every placeholder;
+never commit the populated file. Start with one exact tenant ID and use it
+consistently in the identity-provider claim, `CONTINUITY_OIDC_ALLOWED_TENANTS`,
+execution mapping, recovery keys and audit archive.
+
+The `integrated` profile refuses to start unless it has OIDC, a provisioned
+tenant registry, an OIDC client allowlist, trusted snapshot and ledger sources,
+provider execution, and signed recovery evidence with tenant-scoped trust keys.
+Use separate identities and least-privilege scopes for each operator group:
+
+| Client | Required scopes |
+| --- | --- |
+| Vercel operator SPA | `evaluate` |
+| Audit checkpoint job | `audit:anchor` |
+| Reconciliation service | `reconcile`, plus any required read scopes |
+| Recovery requester | `execution:resolve:request`, `settlement:record:request`, `recovery:read` |
+| Recovery reviewer | `recovery:review`, `recovery:read` |
+
+The SPA and audit-job client IDs must both be present in
+`CONTINUITY_OIDC_ALLOWED_CLIENT_IDS`. The identity provider must issue RFC 9068
+RS256 `at+jwt` access tokens with `iss`, `aud`, `exp`, `iat`, `sub`, `client_id`,
+`jti`, the configured tenant claim and the scopes granted to that principal.
+The browser also needs an RS256 ID token for its PKCE login; the API validates
+the access token independently on each request.
+
+The generic providers are contracts, not certified vendor integrations. Before
+enabling them, verify that each source service authenticates Continuity,
+authorizes the requested tenant and principal, binds responses to the intent,
+and returns the schemas in the [API integration guide](API.md). Execution
+providers must honor the idempotency key and expose an independent way to
+resolve ambiguous outcomes. Recovery source keys must come from independent,
+trusted sources and be rotated through institution change control.
+
+For an institution-hosted Compose integration, validate the template and start
+the local reference service with institution-managed values:
+
+```powershell
+docker compose --env-file examples/deployments/integrated.env.example config --quiet
+docker compose --env-file C:\institution-secrets\continuity.env up --build -d
+Invoke-RestMethod https://continuity-api.institution.example/ready
+```
+
+Do not expose the Compose loopback port directly. Put a controlled ingress or
+reverse proxy in front of the API, terminate TLS there, restrict network access
+to approved callers, and use durable storage with institution-managed backup,
+restore and audit retention. The sample's SQLite volume does not provide
+storage-level tenant isolation, replication or high availability. The
+`integrated` label means required connectors are configured; it is not a
+production certification.
+
+## 2. Configure identity and browser access
+
+In the identity provider, register the Vercel app as a public SPA client:
+
+1. Allow authorization code with PKCE S256; do not create a browser client
+   secret.
+2. Register `https://continuity-control-plane.vercel.app/oauth-callback.html`
+   as the redirect URI and allow the site's origin for discovery, token exchange
+   and JWKS requests.
+3. Issue an ID token to the SPA and an API-audience RFC 9068 access token with
+   `evaluate`, the institution's tenant claim and an allowed `client_id`.
+4. Set the API's CORS allowlist to the exact Vercel origin. Do not use `*`.
+
+For each newly provisioned tenant, update the explicit tenant allowlist, execution
+endpoint map, recovery trust-key map and identity-provider tenant mapping in one
+controlled change. Reject tokens for an unprovisioned tenant before creating a
+tenant store. If the institution deploys a distinct API instance per tenant,
+configure only that tenant in the instance's registry.
+
+## 3. Verify the connection from Vercel
+
+Open the production site's **Live API** page:
+
+1. Enter the institution API origin and select **Check API**. Confirm the
+   response reports `integrated`, snapshot `injected`, and execution `injected`.
+2. Enter the exact OIDC issuer and public SPA client ID. Request `openid
+   evaluate`; set the optional resource to the API audience if the provider
+   requires RFC 8707 resource targeting.
+3. Confirm the displayed callback URI matches the identity-provider registration
+   and select **Sign in**.
+4. Submit a synthetic intent. Confirm the response is a policy decision and
+   inspect the API's audit trail for the authenticated subject and tenant.
+5. Confirm the browser exposes no execution action. Execution and recovery
+   operations remain separate, scope-gated API workflows.
+
+If the browser cannot connect, check the exact CORS origin, TLS certificate,
+API reachability and preflight. `401` usually indicates token issuer, audience,
+type, client ID or expiry mismatch; `403` indicates an unprovisioned tenant or
+missing scope. `/ready` checks configuration and local storage, not the health
+or correctness of the external providers.
+
+## 4. Start external audit anchoring
+
+Provision a separate OIDC client for the audit job with only `audit:anchor`,
+and include its client ID in the API allowlist. Run `continuity anchor-checkpoint`
+from a separate host on an institution-controlled schedule. Keep
+`CONTINUITY_AUDIT_API_TOKEN` in the job's secret store and place
+`CONTINUITY_AUDIT_ARCHIVE` on independently managed storage. Verify the archive
+regularly and include it in the institution's retention and restore drills; see
+the [container and backup guide](CONTAINER.md).
+
+The API and client are a deployable integration reference. Institution-managed
+identity lifecycle, authorization governance, hardened storage isolation,
+managed keys, provider certification, monitoring, incident response and tested
+recovery remain institution responsibilities.
