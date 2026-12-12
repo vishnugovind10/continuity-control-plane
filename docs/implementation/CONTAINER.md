@@ -98,6 +98,24 @@ and SQLite initialization. The container can configure the existing
 tenant-bound operational snapshot and ledger HTTP readers with these paired
 environment variables:
 
+Sensitive configuration can be supplied through a mounted UTF-8 file using a
+matching `_FILE` variable instead of an inline environment value. Supported
+settings are `CONTINUITY_API_TOKENS`,
+`CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY`, `CONTINUITY_SNAPSHOT_SERVICE_TOKEN`,
+`CONTINUITY_EXECUTION_SERVICE_TOKEN`, `CONTINUITY_EXECUTION_TENANTS`,
+`CONTINUITY_LEDGER_SERVICE_TOKEN`, `CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN`,
+`CONTINUITY_RECOVERY_EVIDENCE_KEYS`, and `CONTINUITY_CRYPTO_DISCOVERY_KEYS`.
+For example, mount the API credentials at `/run/secrets/continuity_api_tokens`,
+leave `CONTINUITY_API_TOKENS` empty, and set
+`CONTINUITY_API_TOKENS_FILE=/run/secrets/continuity_api_tokens`. The file path
+must exist inside the container, be readable by UID 10001, and contain no more
+than 1 MiB of UTF-8 text. A trailing line break is removed; other content is
+preserved. Setting both the inline value and its file path fails closed. Values
+are loaded when the API service initializes; restart the API after rotating a
+mounted file. Compose passes the `_FILE` paths through but does not create or
+mount institution secret files; configure those mounts through the institution's
+secret manager or a deployment-specific Compose override.
+
 Prometheus-compatible request metrics are available at `GET /metrics` only to
 principals with the `operations:read` scope. Scrape it over the institution's
 private monitoring network using a dedicated least-privilege credential; do

@@ -31,6 +31,7 @@ from continuity.api import (
     JwtAccessTokenAuthenticator,
     RequestConcurrencyMiddleware,
     _create_service,
+    _read_secret_setting,
     create_app,
 )
 from continuity.engine import FixtureAdapter, canonical_json, sign_mandate
@@ -116,14 +117,104 @@ def _authorization(token: str = FULL_TOKEN) -> dict[str, str]:
 
 
 def test_unconfigured_api_fails_closed(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv("CONTINUITY_API_TOKENS", raising=False)
-    monkeypatch.delenv("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", raising=False)
+    for name in (
+        "CONTINUITY_API_TOKENS",
+        "CONTINUITY_API_TOKENS_FILE",
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
     app = create_app()
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
         assert client.get("/ready").status_code == 503
         response = client.get("/v1/scenarios", headers=_authorization())
         assert response.status_code == 503
+
+
+def test_secret_setting_reads_mounted_file_and_rejects_ambiguous_sources(
+    tmp_path, monkeypatch
+) -> None:
+    secret_file = tmp_path / "service-token"
+    secret_file.write_text("mounted-service-token\n", encoding="utf-8")
+    monkeypatch.setenv("CONTINUITY_TEST_SECRET", "")
+    monkeypatch.setenv("CONTINUITY_TEST_SECRET_FILE", str(secret_file))
+    assert _read_secret_setting("CONTINUITY_TEST_SECRET") == "mounted-service-token"
+
+    monkeypatch.setenv("CONTINUITY_TEST_SECRET", "inline-service-token")
+    with pytest.raises(RuntimeError, match="configure only CONTINUITY_TEST_SECRET"):
+        _read_secret_setting("CONTINUITY_TEST_SECRET")
+
+    monkeypatch.setenv("CONTINUITY_TEST_SECRET", "")
+    secret_file.write_bytes(b"\xff")
+    with pytest.raises(RuntimeError, match="must contain UTF-8 text"):
+        _read_secret_setting("CONTINUITY_TEST_SECRET")
+
+    secret_file.write_bytes(b"x" * (1_048_577))
+    with pytest.raises(RuntimeError, match="exceeds the 1 MiB configuration limit"):
+        _read_secret_setting("CONTINUITY_TEST_SECRET")
+
+
+def test_environment_api_loads_static_and_source_credentials_from_files(
+    tmp_path, monkeypatch
+) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    tokens_path = tmp_path / "api-tokens.json"
+    tokens_path.write_text(
+        json.dumps(
+            {
+                "local-operator": {
+                    "token": FULL_TOKEN,
+                    "tenant_id": "institution-a",
+                    "scopes": ["evaluate", "reconcile"],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    snapshot_token_path = tmp_path / "snapshot-token"
+    snapshot_token_path.write_text("snapshot-mounted-token\n", encoding="utf-8")
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_OIDC_ALLOWED_CLIENT_IDS",
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY_FILE",
+        "CONTINUITY_EXECUTION_ENDPOINT",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN_FILE",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN_FILE",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS_FILE",
+        "CONTINUITY_CRYPTO_DISCOVERY_KEYS",
+        "CONTINUITY_CRYPTO_DISCOVERY_KEYS_FILE",
+        "CONTINUITY_LEDGER_ENDPOINT",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CONTINUITY_API_TOKENS", "")
+    monkeypatch.setenv("CONTINUITY_API_TOKENS_FILE", str(tokens_path))
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        key.public_key().public_bytes_raw().hex(),
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "secret-file-api.sqlite3"))
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN_FILE", str(snapshot_token_path))
+
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 200
+        assert app.state.api_service.authenticate(FULL_TOKEN).tenant_id == "institution-a"
+        assert (
+            app.state.api_service.operational_snapshot_provider.bearer_token
+            == "snapshot-mounted-token"
+        )
 
 
 def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypatch) -> None:

@@ -659,12 +659,32 @@ class ApiService:
         return decision
 
 
+def _read_secret_setting(name: str, default: str = "") -> str:
+    """Read a sensitive config value inline or from a mounted secret file."""
+    inline_value = os.environ.get(name, "")
+    file_path = os.environ.get(f"{name}_FILE", "").strip()
+    if inline_value.strip() and file_path:
+        raise RuntimeError(f"configure only {name} or {name}_FILE")
+    if not file_path:
+        return inline_value or default
+    try:
+        content = Path(file_path).read_bytes()
+    except OSError as error:
+        raise RuntimeError(f"could not read {name}_FILE") from error
+    if len(content) > 1_048_576:
+        raise RuntimeError(f"{name}_FILE exceeds the 1 MiB configuration limit")
+    try:
+        return content.decode("utf-8").rstrip("\r\n")
+    except UnicodeDecodeError as error:
+        raise RuntimeError(f"{name}_FILE must contain UTF-8 text") from error
+
+
 def _service_from_environment() -> ApiService:
     deployment_profile = os.environ.get("CONTINUITY_DEPLOYMENT_PROFILE", "reference").strip()
     if deployment_profile not in {"reference", "integrated"}:
         raise RuntimeError("CONTINUITY_DEPLOYMENT_PROFILE must be reference or integrated")
-    raw_credentials = os.environ.get("CONTINUITY_API_TOKENS", "")
-    raw_public_key = os.environ.get("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", "")
+    raw_credentials = _read_secret_setting("CONTINUITY_API_TOKENS")
+    raw_public_key = _read_secret_setting("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY")
     oidc_values = (
         os.environ.get("CONTINUITY_OIDC_ISSUER", ""),
         os.environ.get("CONTINUITY_OIDC_AUDIENCE", ""),
@@ -678,15 +698,15 @@ def _service_from_environment() -> ApiService:
     if oidc_configured and (not all(oidc_values) or raw_credentials):
         raise RuntimeError("configure either complete OIDC settings or static tokens, not both")
     snapshot_endpoint = os.environ.get("CONTINUITY_SNAPSHOT_ENDPOINT", "")
-    snapshot_token = os.environ.get("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
+    snapshot_token = _read_secret_setting("CONTINUITY_SNAPSHOT_SERVICE_TOKEN")
     execution_endpoint = os.environ.get("CONTINUITY_EXECUTION_ENDPOINT", "")
-    execution_token = os.environ.get("CONTINUITY_EXECUTION_SERVICE_TOKEN", "")
-    execution_tenants_json = os.environ.get("CONTINUITY_EXECUTION_TENANTS", "")
+    execution_token = _read_secret_setting("CONTINUITY_EXECUTION_SERVICE_TOKEN")
+    execution_tenants_json = _read_secret_setting("CONTINUITY_EXECUTION_TENANTS")
     ledger_endpoint = os.environ.get("CONTINUITY_LEDGER_ENDPOINT", "")
-    ledger_token = os.environ.get("CONTINUITY_LEDGER_SERVICE_TOKEN", "")
+    ledger_token = _read_secret_setting("CONTINUITY_LEDGER_SERVICE_TOKEN")
     recovery_endpoint = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT", "")
-    recovery_token = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN", "")
-    recovery_keys_json = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_KEYS", "")
+    recovery_token = _read_secret_setting("CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN")
+    recovery_keys_json = _read_secret_setting("CONTINUITY_RECOVERY_EVIDENCE_KEYS")
     recovery_minimum_sources_raw = os.environ.get(
         "CONTINUITY_RECOVERY_EVIDENCE_MINIMUM_SOURCES", "2"
     )
@@ -722,7 +742,9 @@ def _service_from_environment() -> ApiService:
         )
     try:
         configured = json.loads(raw_credentials) if raw_credentials else {}
-        raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
+        raw_discovery_keys = json.loads(
+            _read_secret_setting("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}")
+        )
         raw_recovery_keys = json.loads(recovery_keys_json) if recovery_keys_json else {}
         raw_execution_tenants = (
             json.loads(execution_tenants_json) if execution_tenants_json else None
