@@ -337,6 +337,7 @@ class ApiService:
     trusted_public_key: bytes
     store: LifecycleStore
     adapter: ExecutionAdapter
+    execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None
     clock: Callable[[], datetime]
     trusted_discovery_keys: Mapping[str, Mapping[str, bytes]]
     database_path: str
@@ -424,11 +425,19 @@ class ApiService:
         )
 
     def gateway(self, request: IntentRequest) -> ExecutionGateway:
+        adapter = self.adapter
+        if self.execution_adapters_by_tenant is not None:
+            tenant_id = self.identity.tenant_id if self.identity is not None else None
+            if tenant_id not in self.execution_adapters_by_tenant:
+                raise RuntimeError(
+                    "no execution adapter is configured for the authenticated tenant"
+                )
+            adapter = self.execution_adapters_by_tenant[tenant_id]
         return ExecutionGateway(
             snapshots=lambda: self.snapshot(request),
             clock=self.clock,
             lifecycle=self.store,
-            adapter=self.adapter,
+            adapter=adapter,
         )
 
     def evaluate(self, request: IntentRequest) -> Decision:
@@ -456,6 +465,7 @@ def _service_from_environment() -> ApiService:
     snapshot_token = os.environ.get("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
     execution_endpoint = os.environ.get("CONTINUITY_EXECUTION_ENDPOINT", "")
     execution_token = os.environ.get("CONTINUITY_EXECUTION_SERVICE_TOKEN", "")
+    execution_tenants_json = os.environ.get("CONTINUITY_EXECUTION_TENANTS", "")
     ledger_endpoint = os.environ.get("CONTINUITY_LEDGER_ENDPOINT", "")
     ledger_token = os.environ.get("CONTINUITY_LEDGER_SERVICE_TOKEN", "")
     recovery_endpoint = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT", "")
@@ -474,7 +484,11 @@ def _service_from_environment() -> ApiService:
             "CONTINUITY_EXECUTION_ENDPOINT and CONTINUITY_EXECUTION_SERVICE_TOKEN "
             "must be set together"
         )
-    if execution_endpoint and not snapshot_endpoint:
+    if execution_endpoint and execution_tenants_json:
+        raise RuntimeError(
+            "configure either shared single-tenant execution or per-tenant execution"
+        )
+    if (execution_endpoint or execution_tenants_json) and not snapshot_endpoint:
         raise RuntimeError("provider execution requires an operational snapshot source")
     if bool(ledger_endpoint) != bool(ledger_token):
         raise RuntimeError(
@@ -494,6 +508,9 @@ def _service_from_environment() -> ApiService:
         configured = json.loads(raw_credentials) if raw_credentials else {}
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
         raw_recovery_keys = json.loads(recovery_keys_json) if recovery_keys_json else {}
+        raw_execution_tenants = (
+            json.loads(execution_tenants_json) if execution_tenants_json else None
+        )
         raw_allowed_tenants = os.environ.get("CONTINUITY_OIDC_ALLOWED_TENANTS", "")
         allowed_tenants = (
             frozenset(value.strip() for value in raw_allowed_tenants.split(",") if value.strip())
@@ -515,6 +532,23 @@ def _service_from_environment() -> ApiService:
             raise ValueError(
                 "environment-based provider execution requires a single provisioned tenant"
             )
+        execution_adapters_by_tenant = None
+        if raw_execution_tenants is not None:
+            if not isinstance(raw_execution_tenants, dict) or not raw_execution_tenants:
+                raise ValueError("per-tenant execution settings must be a nonempty tenant map")
+            if set(raw_execution_tenants) != set(provisioned_tenants):
+                raise ValueError(
+                    "per-tenant execution settings must cover every provisioned tenant"
+                )
+            execution_adapters_by_tenant = {}
+            for tenant_id, entry in raw_execution_tenants.items():
+                if not isinstance(entry, dict) or set(entry) != {"endpoint", "service_token"}:
+                    raise ValueError(
+                        "each tenant execution setting needs endpoint and service_token"
+                    )
+                execution_adapters_by_tenant[tenant_id] = HttpJsonExecutionAdapter(
+                    entry["endpoint"], entry["service_token"], tenant_id=tenant_id
+                )
         public_key = bytes.fromhex(raw_public_key)
         recovery_minimum_sources = int(recovery_minimum_sources_raw)
         if not 1 <= recovery_minimum_sources <= 64:
@@ -612,6 +646,7 @@ def _service_from_environment() -> ApiService:
             allowed_tenants=allowed_tenants,
             operational_snapshot_provider=snapshot_provider,
             execution_adapter=execution_adapter,
+            execution_adapters_by_tenant=execution_adapters_by_tenant,
             institutional_ledger_entry_provider=(
                 ledger_reader.get_entry if ledger_reader is not None else None
             ),
@@ -636,6 +671,7 @@ def _create_service(
     recovery_evidence_max_age_seconds: int = 60,
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
+    execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None = None,
 ) -> ApiService:
     credentials = dict(credentials or {})
     if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
@@ -703,7 +739,12 @@ def _create_service(
     ):
         raise ValueError("discovery source IDs and 32-byte Ed25519 public keys are required")
     adapter = execution_adapter or FixtureAdapter()
-    if not isinstance(adapter, FixtureAdapter) and operational_snapshot_provider is None:
+    tenant_adapters = dict(execution_adapters_by_tenant or {})
+    if tenant_adapters and set(tenant_adapters) != set(allowed_tenants):
+        raise ValueError("per-tenant execution adapters must cover every provisioned tenant")
+    if (
+        not isinstance(adapter, FixtureAdapter) or tenant_adapters
+    ) and operational_snapshot_provider is None:
         raise ValueError(
             "an operational_snapshot_provider is required when using a non-fixture adapter"
         )
@@ -717,6 +758,7 @@ def _create_service(
         trusted_public_key=trusted_public_key,
         store=store,
         adapter=adapter,
+        execution_adapters_by_tenant=tenant_adapters or None,
         clock=clock,
         trusted_discovery_keys=discovery_keys,
         database_path=str(database_path),
@@ -747,6 +789,7 @@ def create_app(
     recovery_evidence_max_age_seconds: int = 60,
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
+    execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None = None,
     max_request_bytes: int = 1_048_576,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
@@ -790,6 +833,7 @@ def create_app(
             recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
             recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
             execution_adapter=execution_adapter,
+            execution_adapters_by_tenant=execution_adapters_by_tenant,
         )
         if credentials is not None and trusted_public_key is not None
         else None
@@ -885,6 +929,8 @@ def create_app(
                 "injected" if service.operational_snapshot_provider else "caller-supplied"
             ),
             "execution_adapter": "injected"
+            if service.execution_adapters_by_tenant is not None
+            else "injected"
             if not isinstance(service.adapter, FixtureAdapter)
             else "fixture",
         }

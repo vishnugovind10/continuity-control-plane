@@ -25,6 +25,8 @@ from continuity.adapters import (
 )
 from continuity.api import (
     ApiCredential,
+    ApiIdentity,
+    IntentRequest,
     JwtAccessTokenAuthenticator,
     _create_service,
     create_app,
@@ -366,7 +368,7 @@ def test_environment_api_requires_snapshot_source_for_provider_execution(
         assert client.get("/ready").status_code == 503
 
 
-def test_environment_api_rejects_shared_execution_adapter_for_multiple_tenants(
+def test_environment_api_routes_execution_to_tenant_scoped_adapters(
     tmp_path, monkeypatch
 ) -> None:
     for name in (
@@ -401,13 +403,31 @@ def test_environment_api_rejects_shared_execution_adapter_for_multiple_tenants(
         "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", key.public_key().public_bytes_raw().hex()
     )
     monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "shared-execution.sqlite3"))
-    monkeypatch.setenv("CONTINUITY_EXECUTION_ENDPOINT", "https://provider.example/execute")
-    monkeypatch.setenv("CONTINUITY_EXECUTION_SERVICE_TOKEN", "execution-service-token")
+    monkeypatch.setenv(
+        "CONTINUITY_EXECUTION_TENANTS",
+        json.dumps({
+            "tenant-a": {"endpoint": "https://a.example/execute", "service_token": "token-a"},
+            "tenant-b": {"endpoint": "https://b.example/execute", "service_token": "token-b"},
+        }),
+    )
     monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
     monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "snapshot-service-token")
 
     with TestClient(create_app()) as client:
-        assert client.get("/ready").status_code == 503
+        assert client.get("/ready").status_code == 200
+        service = client.app.state.api_service
+        assert service.execution_adapters_by_tenant["tenant-a"].endpoint == "https://a.example/execute"
+        assert service.execution_adapters_by_tenant["tenant-a"].tenant_id == "tenant-a"
+        assert service.execution_adapters_by_tenant["tenant-b"].endpoint == "https://b.example/execute"
+        assert service.execution_adapters_by_tenant["tenant-b"].tenant_id == "tenant-b"
+        intent, _ = _base("tenant-route-check")
+        tenant_a = service.for_tenant("tenant-a")
+        tenant_a.identity = ApiIdentity("operator-a", "tenant-a", frozenset({"execute"}))
+        tenant_b = service.for_tenant("tenant-b")
+        tenant_b.identity = ApiIdentity("operator-b", "tenant-b", frozenset({"execute"}))
+        adapters = service.execution_adapters_by_tenant
+        assert tenant_a.gateway(IntentRequest(intent=intent)).adapter is adapters["tenant-a"]
+        assert tenant_b.gateway(IntentRequest(intent=intent)).adapter is adapters["tenant-b"]
 
 
 def test_api_rejects_oversized_bodies_before_authentication(tmp_path) -> None:

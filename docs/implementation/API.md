@@ -125,7 +125,7 @@ containerized reference host passes these settings through from `.env`. These
 Snapshot and ledger settings do not configure provider execution; recovery
 evidence uses the separate settings below.
 
-Provider execution is an explicit opt-in. Set
+Provider execution is an explicit opt-in. For a single-tenant host, set
 `CONTINUITY_EXECUTION_ENDPOINT` and `CONTINUITY_EXECUTION_SERVICE_TOKEN`
 together, and configure the operational snapshot source as well. The host then
 uses `HttpJsonExecutionAdapter` instead of `FixtureAdapter`. It sends the typed
@@ -134,11 +134,21 @@ The provider must return an `ExecutionReceipt`, honor identical replays with
 the same receipt, and reject key reuse for changed intent data. Redirects and
 automatic retries are disabled. A timeout, HTTP error, or malformed receipt is
 recorded as `EXECUTION_UNKNOWN`; Continuity will not redispatch the request.
-This generic adapter is a transport contract, not a verified integration with
-any specific custody, payment or network provider. Leave the endpoint unset to
-keep fixture-only execution. Because this wire adapter does not send a tenant
-identifier, environment-based provider execution is rejected when more than
-one tenant is provisioned; deploy one configured execution host per tenant.
+For a multi-tenant host, leave those shared settings empty and instead set
+`CONTINUITY_EXECUTION_TENANTS` to a JSON object keyed by every provisioned tenant,
+with an `endpoint` and `service_token` for each tenant. For example:
+
+```json
+{"institution-a":{"endpoint":"https://a.example/execute","service_token":"load-a-from-secret-manager"},"institution-b":{"endpoint":"https://b.example/execute","service_token":"load-b-from-secret-manager"}}
+```
+
+The API selects an adapter from the authenticated tenant identity. Each request
+includes that `tenant_id`, and each adapter has its tenant's endpoint and bearer
+credential. The mapping must cover the full provisioned tenant registry. The
+provider service must still enforce tenant authorization. This generic adapter
+is a transport contract, not a verified integration with any specific custody,
+payment or network provider. Leave all execution settings unset to keep
+fixture-only execution.
 
 Recovery approvals can also be enabled in the stock host by setting
 `CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT`,

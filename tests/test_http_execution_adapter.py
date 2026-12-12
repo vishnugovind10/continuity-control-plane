@@ -61,6 +61,7 @@ def test_http_execution_adapter_sends_bound_intent_and_parses_receipt() -> None:
         adapter = HttpJsonExecutionAdapter(
             f"http://127.0.0.1:{server.server_port}/execute",
             "synthetic-local-adapter-token",
+            tenant_id="institution-a",
         )
         parsed = adapter.execute(intent, "http-idem-1")
         request_body = json.loads(server.request_body)
@@ -74,6 +75,7 @@ def test_http_execution_adapter_sends_bound_intent_and_parses_receipt() -> None:
     assert server.idempotency_key == "http-idem-1"
     assert request_body["idempotency_key"] == "http-idem-1"
     assert request_body["intent"]["intent_id"] == intent.intent_id
+    assert request_body["tenant_id"] == "institution-a"
     assert parsed.model_dump(mode="json")["execution_id"] == "provider-receipt-1"
 
 

@@ -32,6 +32,7 @@ class HttpJsonExecutionAdapter(ExecutionAdapter):
         *,
         timeout_seconds: float = 5.0,
         max_response_bytes: int = 65_536,
+        tenant_id: str | None = None,
     ) -> None:
         parsed = urlparse(endpoint)
         if (
@@ -57,6 +58,9 @@ class HttpJsonExecutionAdapter(ExecutionAdapter):
         self.bearer_token = bearer_token
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
+        if tenant_id is not None and (not tenant_id.strip() or len(tenant_id) > 128):
+            raise ValueError("tenant ID must contain 1 to 128 characters")
+        self.tenant_id = tenant_id
         self._opener = build_opener(_NoRedirect)
 
     @staticmethod
@@ -73,11 +77,14 @@ class HttpJsonExecutionAdapter(ExecutionAdapter):
             character.isspace() or ord(character) < 33 for character in idempotency_key
         ):
             raise ValueError("idempotency key must be a nonempty header-safe value")
+        document = {
+            "intent": intent.model_dump(mode="json"),
+            "idempotency_key": idempotency_key,
+        }
+        if self.tenant_id is not None:
+            document["tenant_id"] = self.tenant_id
         body = json.dumps(
-            {
-                "intent": intent.model_dump(mode="json"),
-                "idempotency_key": idempotency_key,
-            },
+            document,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
