@@ -55,7 +55,10 @@ export const amounts = [
 ];
 
 export const pretty = (value: string) =>
-  value.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  value
+    .replaceAll("-", " ")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 export function stateFor(scenario: Scenario) {
   if (

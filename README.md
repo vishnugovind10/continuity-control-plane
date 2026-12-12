@@ -37,7 +37,7 @@ The fixture gateway stores its claims, expiring pre-dispatch reservations, lifec
 
 ## Web workspace
 
-The Vercel-hosted React workspace provides an interactive view of the same synthetic scenario artifacts, lifecycle evidence, reference controls and downloadable evidence bundles. It has no production API, authentication, write path to financial systems or live provider adapters. New operation drafts are stored in browser `localStorage`; they are not shared with an institution, authorized or submitted. The static files in `web/public/scenarios/` mirror `artifacts/` so the Vercel project can build from `web/` alone.
+The Vercel-hosted React workspace provides an interactive view of the same synthetic scenario artifacts, lifecycle evidence, reference controls and downloadable evidence bundles. Its scenario selector opens saved fixture outputs; it does not execute new operations. The site has no production API, authentication, write path to financial systems or live provider adapters. The static files in `web/public/scenarios/` mirror `artifacts/` so the Vercel project can build from `web/` alone.
 
 Run it locally with Node.js 20 or newer:
 

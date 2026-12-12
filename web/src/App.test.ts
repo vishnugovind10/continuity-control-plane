@@ -20,6 +20,7 @@ describe("scenario presentation", () => {
   });
   it("formats scenario identifiers for evidence lists", () => {
     expect(pretty("settlement-divergence")).toBe("Settlement Divergence");
+    expect(pretty("STALE_OBSERVATION")).toBe("STALE OBSERVATION");
   });
   it("keeps search and state filters inside the Operations view", () => {
     const data = [

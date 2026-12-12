@@ -9,22 +9,6 @@ import {
   visibleScenarios,
 } from "./logic";
 import type { Scenario, View } from "./logic";
-type Draft = {
-  id: string;
-  name: string;
-  amount: string;
-  asset: string;
-  counterparty: string;
-  createdAt: string;
-};
-function loadDrafts(): Draft[] {
-  try {
-    const value = localStorage.getItem("continuity-local-drafts");
-    return value ? (JSON.parse(value) as Draft[]) : [];
-  } catch {
-    return [];
-  }
-}
 function Icon({ name }: { name: string }) {
   const common = {
     width: 19,
@@ -96,7 +80,7 @@ function App() {
     [filter, setFilter] = useState("All states"),
     [modal, setModal] = useState(false),
     [notice, setNotice] = useState(""),
-    [drafts, setDrafts] = useState<Draft[]>(loadDrafts);
+    [scenarioChoice, setScenarioChoice] = useState("settlement-divergence");
   useEffect(() => {
     Promise.all(
       names.map((n) =>
@@ -133,25 +117,16 @@ function App() {
     URL.revokeObjectURL(a.href);
     setNotice("Evidence bundle downloaded.");
   };
-  const createDemo = (e: React.FormEvent<HTMLFormElement>) => {
+  const exploreScenario = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const draft: Draft = {
-      id: crypto.randomUUID(),
-      name: String(form.get("name")),
-      amount: String(form.get("amount")),
-      asset: String(form.get("asset")),
-      counterparty: String(form.get("counterparty")),
-      createdAt: new Date().toISOString(),
-    };
-    const next = [draft, ...drafts];
-    setDrafts(next);
-    try {
-      localStorage.setItem("continuity-local-drafts", JSON.stringify(next));
-    } catch {}
+    const scenario = String(form.get("scenario"));
+    setSelected(scenario);
+    setScenarioChoice(scenario);
+    setView("Operations");
     setModal(false);
     setNotice(
-      "Local draft created. No authorization was evaluated and no external system was contacted.",
+      "Loaded the saved synthetic scenario output. No transaction was executed and no external system was contacted.",
     );
   };
   return (
@@ -189,7 +164,7 @@ function App() {
           </div>
           <div className="top-actions">
             <button className="primary" onClick={() => setModal(true)}>
-              <span className="plus">+</span>New operation
+              Explore a scenario <Arrow />
             </button>
           </div>
         </header>
@@ -201,7 +176,7 @@ function App() {
                 {view === "Overview"
                   ? "Review execution against authorized intent."
                   : view === "Operations"
-                    ? "Inspect each operation across its assurance lifecycle."
+                    ? "Inspect each reference scenario across its assurance lifecycle."
                     : view === "Evidence"
                       ? "Explore signed fixture evidence and download bundles."
                       : "Review the deterministic controls exercised by the reference scenarios."}
@@ -211,8 +186,8 @@ function App() {
               <label className="search">
                 <span>⌕</span>
                 <input
-                  aria-label="Search operations"
-                  placeholder="Search operations"
+                  aria-label="Search scenarios"
+                  placeholder="Search scenarios"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
@@ -242,7 +217,7 @@ function App() {
               <div className="workspace-grid">
                 <section className="operations-area">
                   <div className="section-head">
-                    <h2>Recent operations</h2>
+                    <h2>Reference scenarios</h2>
                     <button
                       className="text-action"
                       onClick={() => setView("Operations")}
@@ -290,31 +265,6 @@ function App() {
                 selected={selected}
                 onSelect={setSelected}
               />
-              {drafts.length > 0 && (
-                <div className="drafts">
-                  <div className="section-head">
-                    <h2>Local drafts</h2>
-                    <span className="count-label">
-                      Saved in this browser only
-                    </span>
-                  </div>
-                  {drafts.map((d) => (
-                    <div className="draft-row" key={d.id}>
-                      <div>
-                        <strong>{d.name}</strong>
-                        <small>
-                          {d.counterparty} ·{" "}
-                          {new Date(d.createdAt).toLocaleString()}
-                        </small>
-                      </div>
-                      <span>
-                        {d.asset} {d.amount}
-                      </span>
-                      <span className="status">Draft · local only</span>
-                    </div>
-                  ))}
-                </div>
-              )}
               <div className="below-detail">
                 <Detail scenario={selectedScenario} onDownload={download} />
               </div>
@@ -452,7 +402,7 @@ function App() {
             if (e.target === e.currentTarget) setModal(false);
           }}
         >
-          <form className="modal" onSubmit={createDemo}>
+          <form className="modal" onSubmit={exploreScenario}>
             <button
               type="button"
               className="modal-close"
@@ -461,47 +411,28 @@ function App() {
             >
               ×
             </button>
-            <h2>New operation draft</h2>
+            <h2>Explore a reference scenario</h2>
             <p>
-              Create a local demonstration record. This does not submit or
-              authorize a transaction.
+              Open a saved, deterministic example with its assurance results and
+              evidence. This does not submit a transaction.
             </p>
             <label>
-              Operation name
-              <input
-                name="name"
-                required
-                placeholder="e.g. Treasury settlement"
-              />
-            </label>
-            <div className="form-row">
-              <label>
-                Amount
-                <input
-                  name="amount"
-                  required
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  placeholder="1000"
-                />
-              </label>
-              <label>
-                Asset
-                <input name="asset" required placeholder="EUR" />
-              </label>
-            </div>
-            <label>
-              Counterparty
-              <input
-                name="counterparty"
-                required
-                placeholder="Institution name"
-              />
+              Scenario
+              <select
+                name="scenario"
+                value={scenarioChoice}
+                onChange={(e) => setScenarioChoice(e.target.value)}
+              >
+                {names.map((scenario) => (
+                  <option key={scenario} value={scenario}>
+                    {displayNames[scenario]}
+                  </option>
+                ))}
+              </select>
             </label>
             <div className="modal-notice">
               <span className="info-icon">i</span>
-              <span>Local only · no external adapter connected</span>
+              <span>Saved synthetic output · no external adapter connected</span>
             </div>
             <div className="modal-actions">
               <button
@@ -512,7 +443,7 @@ function App() {
                 Cancel
               </button>
               <button type="submit" className="primary">
-                Save local draft <Arrow />
+                Open scenario <Arrow />
               </button>
             </div>
           </form>
@@ -535,11 +466,11 @@ function OperationTable({
       <table>
         <thead>
           <tr>
-            <th>Operation</th>
+            <th>Scenario</th>
             <th>Counterparty</th>
             <th>Amount</th>
             <th>State</th>
-            <th>Updated</th>
+            <th>Primary reason</th>
             <th aria-label="Open" />
           </tr>
         </thead>
@@ -575,19 +506,7 @@ function OperationTable({
                     {stateFor(s)}
                   </span>
                 </td>
-                <td>
-                  {
-                    [
-                      "Today, 10:24",
-                      "Today, 09:41",
-                      "Today, 09:12",
-                      "Today, 08:52",
-                      "Yesterday, 16:20",
-                      "Yesterday, 14:07",
-                      "Yesterday, 11:43",
-                    ][i]
-                  }
-                </td>
+                <td>{pretty(s.assurance_reason_codes[0] ?? "No reason code")}</td>
                 <td className="row-arrow">
                   <Arrow />
                 </td>
@@ -648,7 +567,7 @@ function Detail({
   return (
     <aside className="detail">
       <div className="detail-heading">
-        <span>Selected operation</span>
+        <span>Selected scenario</span>
         <span
           className={`status ${stateFor(s).toLowerCase().replace(" ", "-")}`}
         >
