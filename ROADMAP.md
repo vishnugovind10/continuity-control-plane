@@ -6,7 +6,7 @@ Implemented: canonical core contracts; deterministic rule evaluation; local atom
 
 ## Next
 
-1. Add reservation expiry and settlement release, then test recovery from stale in-progress claims.
+1. Add institutional settlement release and recovery/reconciliation for stale claims after lifecycle events exist.
 2. Add exact-byte mandate approval verification and explicit delegation-chain intersection semantics.
 3. Define freshness thresholds, multi-source conflict handling and clock-skew policy.
 4. Add adapter conformance fixtures for partial completion and provider idempotency.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -65,11 +65,17 @@ class ExecutionGateway:
         clock: Callable[[], datetime],
         lifecycle: LifecycleStore,
         adapter: ExecutionAdapter | None = None,
+        reservation_ttl: timedelta = timedelta(minutes=5),
+        claim_stale_after: timedelta = timedelta(minutes=2),
     ) -> None:
+        if reservation_ttl <= timedelta(0) or claim_stale_after <= timedelta(0):
+            raise ValueError("reservation_ttl and claim_stale_after must be positive")
         self.snapshots = snapshots
         self.clock = clock
         self.lifecycle = lifecycle
         self.adapter = adapter or FixtureAdapter()
+        self.reservation_ttl = reservation_ttl
+        self.claim_stale_after = claim_stale_after
 
     def _event_record(
         self, intent: Intent, previous: str, next_state: str, source: str
@@ -84,9 +90,16 @@ class ExecutionGateway:
             source=source,
         )
 
-    def _event(self, intent: Intent, previous: str, next_state: str, source: str) -> int:
+    def _event(
+        self,
+        intent: Intent,
+        previous: str,
+        next_state: str,
+        source: str,
+        claim_generation: int,
+    ) -> int:
         event = self._event_record(intent, previous, next_state, source)
-        return self.lifecycle.append(event)
+        return self.lifecycle.append_claimed_event(event, claim_generation)
 
     def _decision(self, intent: Intent, snapshot: OperationalSnapshot) -> Decision:
         if not verify_mandate_signature(
@@ -113,19 +126,18 @@ class ExecutionGateway:
         )
 
     def _reject(
-        self, intent: Intent, idempotency_key: str, decision: Decision
+        self,
+        intent: Intent,
+        idempotency_key: str,
+        decision: Decision,
+        claim_generation: int,
     ) -> GatewayResult:
-        record = ExecutionRecord(
-            intent_id=intent.intent_id,
-            idempotency_key=idempotency_key,
-            state=ExecutionRecordState.REJECTED,
-            decision=decision,
-            recorded_at=self.clock(),
-        )
-        self.lifecycle.save_execution_record(record)
-        self._restore(record)
-        return GatewayResult(
-            decision=record.decision, state=record.state.value, receipt=record.receipt
+        return self._save_result(
+            intent,
+            idempotency_key,
+            decision,
+            ExecutionRecordState.REJECTED,
+            claim_generation=claim_generation,
         )
 
     def _completion_events(
@@ -188,11 +200,7 @@ class ExecutionGateway:
         return tuple(events), release_reservation
 
     def _restore(self, record: ExecutionRecord) -> GatewayResult:
-        """Atomically persist/recover the result, lifecycle transitions, and release."""
-        events, release = self._completion_events(record)
-        self.lifecycle.save_execution_record(
-            record, completion_events=events, release_reservation=release
-        )
+        """Return a persisted immutable result; its state changes committed with it."""
         return GatewayResult(
             decision=record.decision,
             state=record.state.value,
@@ -205,6 +213,7 @@ class ExecutionGateway:
         idempotency_key: str,
         decision: Decision,
         state: ExecutionRecordState,
+        claim_generation: int,
         receipt: ExecutionReceipt | None = None,
     ) -> GatewayResult:
         record = ExecutionRecord(
@@ -215,21 +224,31 @@ class ExecutionGateway:
             receipt=receipt,
             recorded_at=self.clock(),
         )
-        self.lifecycle.save_execution_record(record)
+        events, release = self._completion_events(record)
+        self.lifecycle.save_execution_record(
+            record,
+            claim_generation=claim_generation,
+            completion_events=events,
+            release_reservation=release,
+        )
         return self._restore(record)
 
     def execute(self, intent: Intent, idempotency_key: str) -> GatewayResult:
         """Authorize, reserve, revalidate, then submit once through the fixture adapter."""
         if not idempotency_key.strip():
             raise ValueError("idempotency key is required")
-        claimed = self.lifecycle.claim_execution(
-            intent.intent_id, idempotency_key, intent_digest(intent)
+        claim_generation = self.lifecycle.claim_execution(
+            intent.intent_id,
+            idempotency_key,
+            intent_digest(intent),
+            now=self.clock(),
+            stale_after=self.claim_stale_after,
         )
         record = self.lifecycle.execution_record(intent.intent_id)
         if record:
             return self._restore(record)
         history = self.lifecycle.events(intent.intent_id)
-        if history or not claimed:
+        if history or claim_generation is None:
             if history:
                 prior_state = history[-1].next_state
                 code = (
@@ -250,18 +269,47 @@ class ExecutionGateway:
             )
             return GatewayResult(decision=decision, state=prior_state)
 
-        self._event(intent, "CREATED", "VALIDATED", "execution-gateway:intent-validation")
+        self._event(
+            intent,
+            "CREATED",
+            "VALIDATED",
+            "execution-gateway:intent-validation",
+            claim_generation,
+        )
         snapshot = self.snapshots()
         decision = self._decision(intent, snapshot)
         if decision.outcome != DecisionKind.GO:
-            return self._reject(intent, idempotency_key, decision)
+            return self._reject(intent, idempotency_key, decision, claim_generation)
 
-        self._event(intent, "VALIDATED", "AUTHORIZED", "execution-gateway:mandate-check")
+        self._event(
+            intent,
+            "VALIDATED",
+            "AUTHORIZED",
+            "execution-gateway:mandate-check",
+            claim_generation,
+        )
+        reservation_time = self.clock()
+        reservation_expiry = min(intent.expires_at, reservation_time + self.reservation_ttl)
+        if reservation_expiry <= reservation_time:
+            denied = decision.model_copy(
+                update={
+                    "outcome": DecisionKind.NO_GO,
+                    "reason_codes": ("INTENT_EXPIRED",),
+                    "evaluated_at": reservation_time,
+                }
+            )
+            return self._reject(intent, idempotency_key, denied, claim_generation)
         reserved_event = self._event_record(
             intent, "AUTHORIZED", "RESERVED", "execution-gateway:reservation"
         )
         if not self.lifecycle.reserve_and_append(
-            idempotency_key, intent, snapshot.available_balance, reserved_event
+            idempotency_key,
+            intent,
+            snapshot.available_balance,
+            reserved_event,
+            now=reservation_time,
+            expires_at=reservation_expiry,
+            claim_generation=claim_generation,
         ):
             denied = decision.model_copy(
                 update={
@@ -270,13 +318,19 @@ class ExecutionGateway:
                     "evaluated_at": self.clock(),
                 }
             )
-            return self._reject(intent, idempotency_key, denied)
+            return self._reject(intent, idempotency_key, denied, claim_generation)
         latest = self.snapshots()
         decision = self._decision(intent, latest)
         if decision.outcome != DecisionKind.GO:
-            return self._reject(intent, idempotency_key, decision)
+            return self._reject(intent, idempotency_key, decision, claim_generation)
 
-        self._event(intent, "RESERVED", "SUBMITTED", "execution-gateway:fixture-dispatch")
+        self._event(
+            intent,
+            "RESERVED",
+            "SUBMITTED",
+            "execution-gateway:fixture-dispatch",
+            claim_generation,
+        )
         try:
             receipt = self.adapter.execute(intent, idempotency_key)
         except Exception:
@@ -292,6 +346,7 @@ class ExecutionGateway:
                 idempotency_key,
                 unknown,
                 ExecutionRecordState.EXECUTION_UNKNOWN,
+                claim_generation,
             )
 
         if receipt.intent_id != intent.intent_id or receipt.idempotency_key != idempotency_key:
@@ -307,6 +362,7 @@ class ExecutionGateway:
                 idempotency_key,
                 unknown,
                 ExecutionRecordState.EXECUTION_UNKNOWN,
+                claim_generation,
             )
 
         if receipt.status == "CONFIRMED":
@@ -315,6 +371,7 @@ class ExecutionGateway:
                 idempotency_key,
                 decision,
                 ExecutionRecordState.CONFIRMED,
+                claim_generation,
                 receipt,
             )
         if receipt.status == "FAILED":
@@ -330,6 +387,7 @@ class ExecutionGateway:
                 idempotency_key,
                 failed,
                 ExecutionRecordState.FAILED,
+                claim_generation,
                 receipt,
             )
 
@@ -345,5 +403,6 @@ class ExecutionGateway:
             idempotency_key,
             unknown,
             ExecutionRecordState.EXECUTION_UNKNOWN,
+            claim_generation,
             receipt,
         )

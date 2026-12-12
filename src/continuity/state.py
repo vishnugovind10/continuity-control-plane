@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
@@ -61,8 +62,19 @@ class LifecycleStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS execution_claims ("
                 "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
-                "intent_sha256 TEXT NOT NULL)"
+                "intent_sha256 TEXT NOT NULL, claimed_at TEXT, "
+                "claim_generation INTEGER NOT NULL DEFAULT 1)"
             )
+            claim_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(execution_claims)")
+            }
+            if "claimed_at" not in claim_columns:
+                connection.execute("ALTER TABLE execution_claims ADD COLUMN claimed_at TEXT")
+            if "claim_generation" not in claim_columns:
+                connection.execute(
+                    "ALTER TABLE execution_claims ADD COLUMN "
+                    "claim_generation INTEGER NOT NULL DEFAULT 1"
+                )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS execution_records ("
                 "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
@@ -71,8 +83,15 @@ class LifecycleStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS reservations ("
                 "key TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE, amount TEXT NOT NULL, "
-                "intent_json TEXT NOT NULL)"
+                "intent_json TEXT NOT NULL, reserved_at TEXT, expires_at TEXT)"
             )
+            reservation_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(reservations)")
+            }
+            if "reserved_at" not in reservation_columns:
+                connection.execute("ALTER TABLE reservations ADD COLUMN reserved_at TEXT")
+            if "expires_at" not in reservation_columns:
+                connection.execute("ALTER TABLE reservations ADD COLUMN expires_at TEXT")
 
     def _append_in_transaction(self, connection: sqlite3.Connection, event: StateEvent) -> int:
         if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
@@ -118,14 +137,22 @@ class LifecycleStore:
         intent: Intent,
         available: Decimal,
         event: StateEvent,
+        *,
+        now: datetime,
+        expires_at: datetime,
+        claim_generation: int,
     ) -> bool:
         """Reserve local capacity and append its lifecycle transition atomically."""
         if not idempotency_key.strip():
             raise ValueError("idempotency key is required")
         if event.intent_id != intent.intent_id or event.next_state != "RESERVED":
             raise ValueError("reservation event must target this intent's RESERVED state")
+        if now.utcoffset() is None or expires_at.utcoffset() is None or expires_at <= now:
+            raise ValueError("reservation expiry must follow a timezone-aware reservation time")
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._assert_claim_generation(connection, intent.intent_id, claim_generation)
+            self._expire_reservations_in_transaction(connection, now)
             existing = connection.execute(
                 "SELECT key, intent_id, amount, intent_json FROM reservations "
                 "WHERE key=? OR intent_id=?",
@@ -153,12 +180,69 @@ class LifecycleStore:
                     connection.execute("ROLLBACK")
                     return False
                 connection.execute(
-                    "INSERT INTO reservations(key,intent_id,amount,intent_json) VALUES(?,?,?,?)",
-                    (idempotency_key, intent.intent_id, str(intent.amount), intent_json),
+                    "INSERT INTO reservations "
+                    "(key,intent_id,amount,intent_json,reserved_at,expires_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (
+                        idempotency_key,
+                        intent.intent_id,
+                        str(intent.amount),
+                        intent_json,
+                        now.isoformat(),
+                        expires_at.isoformat(),
+                    ),
                 )
             self._append_in_transaction(connection, event)
             connection.execute("COMMIT")
             return True
+
+    def _expire_reservations_in_transaction(
+        self, connection: sqlite3.Connection, now: datetime
+    ) -> tuple[str, ...]:
+        expired: list[str] = []
+        candidates = connection.execute(
+            "SELECT key,intent_id,expires_at FROM reservations WHERE expires_at IS NOT NULL"
+        ).fetchall()
+        for reservation in candidates:
+            expiry = datetime.fromisoformat(reservation["expires_at"])
+            if expiry > now:
+                continue
+            latest_row = connection.execute(
+                "SELECT event_json FROM lifecycle_events WHERE intent_id=? "
+                "ORDER BY sequence DESC LIMIT 1",
+                (reservation["intent_id"],),
+            ).fetchone()
+            if not latest_row:
+                continue
+            latest = StateEvent.model_validate_json(latest_row["event_json"])
+            if latest.next_state != "RESERVED":
+                continue
+            self._append_in_transaction(
+                connection,
+                StateEvent(
+                    event_id=f"{reservation['intent_id']}:EXPIRED",
+                    intent_id=reservation["intent_id"],
+                    correlation_id=latest.correlation_id,
+                    previous_state="RESERVED",
+                    next_state="EXPIRED",
+                    occurred_at=now,
+                    source="lifecycle-store:reservation-expiry",
+                ),
+            )
+            connection.execute("DELETE FROM reservations WHERE key=?", (reservation["key"],))
+            expired.append(reservation["intent_id"])
+        return tuple(expired)
+
+    @_serialized
+    def expire_reservations(self, now: datetime) -> tuple[str, ...]:
+        """Expire only reservations whose intent has not advanced past RESERVED."""
+        if now.utcoffset() is None:
+            raise ValueError("expiry evaluation time must be timezone-aware")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            expired = self._expire_reservations_in_transaction(connection, now)
+            connection.execute("COMMIT")
+            return expired
 
     @_serialized
     def release_reservation(self, idempotency_key: str, intent_id: str) -> bool:
@@ -180,22 +264,57 @@ class LifecycleStore:
         return row is not None
 
     @_serialized
-    def claim_execution(self, intent_id: str, idempotency_key: str, intent_sha256: str) -> bool:
+    def _assert_claim_generation(
+        self, connection: sqlite3.Connection, intent_id: str, claim_generation: int
+    ) -> None:
+        row = connection.execute(
+            "SELECT claim_generation FROM execution_claims WHERE intent_id=?", (intent_id,)
+        ).fetchone()
+        if not row or int(row["claim_generation"]) != claim_generation:
+            raise LifecycleConflict("STALE_EXECUTION_CLAIM")
+
+    @_serialized
+    def append_claimed_event(self, event: StateEvent, claim_generation: int) -> int:
+        """Append an execution event only for the current fenced claim owner."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_claim_generation(connection, event.intent_id, claim_generation)
+                sequence = self._append_in_transaction(connection, event)
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+            return sequence
+
+    @_serialized
+    def claim_execution(
+        self,
+        intent_id: str,
+        idempotency_key: str,
+        intent_sha256: str,
+        *,
+        now: datetime,
+        stale_after: timedelta,
+    ) -> int | None:
         """Atomically claim one intent and idempotency key before any gateway work."""
         if not intent_id.strip() or not idempotency_key.strip() or not intent_sha256.strip():
             raise ValueError("intent_id, idempotency_key, and intent_sha256 are required")
+        if now.utcoffset() is None or stale_after <= timedelta(0):
+            raise ValueError("claim time must be aware and stale_after must be positive")
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute(
-                "INSERT OR IGNORE INTO execution_claims(intent_id,idempotency_key,intent_sha256) "
-                "VALUES(?,?,?)",
-                (intent_id, idempotency_key, intent_sha256),
+                "INSERT OR IGNORE INTO execution_claims "
+                "(intent_id,idempotency_key,intent_sha256,claimed_at) VALUES(?,?,?,?)",
+                (intent_id, idempotency_key, intent_sha256, now.isoformat()),
             )
             if cursor.rowcount == 1:
                 connection.execute("COMMIT")
-                return True
+                return 1
             existing = connection.execute(
-                "SELECT intent_id,idempotency_key,intent_sha256 FROM execution_claims "
+                "SELECT intent_id,idempotency_key,intent_sha256,claimed_at,claim_generation "
+                "FROM execution_claims "
                 "WHERE intent_id=? OR idempotency_key=?",
                 (intent_id, idempotency_key),
             ).fetchone()
@@ -205,7 +324,33 @@ class LifecycleStore:
                 existing["idempotency_key"],
                 existing["intent_sha256"],
             ) == (intent_id, idempotency_key, intent_sha256):
-                return False
+                claim_time = (
+                    datetime.fromisoformat(existing["claimed_at"])
+                    if existing["claimed_at"]
+                    else None
+                )
+                event_exists = connection.execute(
+                    "SELECT 1 FROM lifecycle_events WHERE intent_id=? LIMIT 1", (intent_id,)
+                ).fetchone()
+                result_exists = connection.execute(
+                    "SELECT 1 FROM execution_records WHERE intent_id=?", (intent_id,)
+                ).fetchone()
+                if (
+                    claim_time is not None
+                    and now - claim_time > stale_after
+                    and not event_exists
+                    and not result_exists
+                ):
+                    connection.execute("BEGIN IMMEDIATE")
+                    connection.execute(
+                        "UPDATE execution_claims SET claimed_at=?,claim_generation="
+                        "claim_generation+1 WHERE intent_id=?",
+                        (now.isoformat(), intent_id),
+                    )
+                    generation = int(existing["claim_generation"]) + 1
+                    connection.execute("COMMIT")
+                    return generation
+                return None
             raise LifecycleConflict("EXECUTION_CLAIM_CONFLICT")
 
     @_serialized
@@ -213,6 +358,7 @@ class LifecycleStore:
         self,
         record: ExecutionRecord,
         *,
+        claim_generation: int,
         completion_events: tuple[StateEvent, ...] = (),
         release_reservation: bool = False,
     ) -> bool:
@@ -220,6 +366,9 @@ class LifecycleStore:
         encoded = record.model_dump_json()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._assert_claim_generation(
+                connection, record.intent_id, claim_generation
+            )
             claim = connection.execute(
                 "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
                 (record.intent_id,),

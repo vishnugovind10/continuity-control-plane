@@ -395,6 +395,14 @@ def test_lifecycle_store_serializes_competing_transitions(tmp_path: Path) -> Non
 def test_lifecycle_store_reservation_and_state_transition_are_atomic() -> None:
     intent, _ = _base("atomic-reservation")
     store = LifecycleStore()
+    claim_generation = store.claim_execution(
+        intent.intent_id,
+        "atomic-key",
+        "atomic-hash",
+        now=NOW,
+        stale_after=timedelta(minutes=2),
+    )
+    assert claim_generation == 1
     invalid = StateEvent(
         event_id="intent-atomic-reservation:RESERVED",
         intent_id=intent.intent_id,
@@ -405,7 +413,15 @@ def test_lifecycle_store_reservation_and_state_transition_are_atomic() -> None:
         source="test-gateway",
     )
     try:
-        store.reserve_and_append("atomic-key", intent, Decimal("100"), invalid)
+        store.reserve_and_append(
+            "atomic-key",
+            intent,
+            Decimal("100"),
+            invalid,
+            now=NOW,
+            expires_at=NOW + timedelta(minutes=1),
+            claim_generation=claim_generation,
+        )
     except LifecycleConflict:
         pass
     else:
@@ -417,7 +433,15 @@ def test_lifecycle_store_reservation_and_state_transition_are_atomic() -> None:
 def test_lifecycle_store_serializes_competing_execution_reservations(tmp_path: Path) -> None:
     store = LifecycleStore(tmp_path / "execution-store.sqlite3")
     intents = (_base("store-reserve-a")[0], _base("store-reserve-b")[0])
+    generations = {}
     for intent in intents:
+        generations[intent.intent_id] = store.claim_execution(
+            intent.intent_id,
+            f"key-{intent.intent_id}",
+            f"hash-{intent.intent_id}",
+            now=NOW,
+            stale_after=timedelta(minutes=2),
+        )
         store.append(
             StateEvent(
                 event_id=f"{intent.intent_id}:VALIDATED",
@@ -452,13 +476,145 @@ def test_lifecycle_store_serializes_competing_execution_reservations(tmp_path: P
             source="test-engine",
         )
         return store.reserve_and_append(
-            f"key-{intent.intent_id}", intent, Decimal("100"), event
+            f"key-{intent.intent_id}",
+            intent,
+            Decimal("100"),
+            event,
+            now=NOW,
+            expires_at=NOW + timedelta(minutes=1),
+            claim_generation=generations[intent.intent_id],
         )
 
     first, second = (item.model_copy(update={"amount": Decimal("60")}) for item in intents)
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = list(executor.map(reserve, (first, second)))
     assert sorted(results) == [False, True]
+
+
+def test_lifecycle_store_expires_only_unsubmitted_reservations() -> None:
+    store = LifecycleStore()
+    intent, _ = _base("expire-reservation")
+    claim_generation = store.claim_execution(
+        intent.intent_id,
+        "expiry-key",
+        "expiry-intent-hash",
+        now=NOW,
+        stale_after=timedelta(minutes=2),
+    )
+    store.append(
+        StateEvent(
+            event_id=f"{intent.intent_id}:VALIDATED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="CREATED",
+            next_state="VALIDATED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+    )
+    store.append(
+        StateEvent(
+            event_id=f"{intent.intent_id}:AUTHORIZED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="VALIDATED",
+            next_state="AUTHORIZED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+    )
+    store.reserve_and_append(
+        "expiry-key",
+        intent,
+        Decimal("100"),
+        StateEvent(
+            event_id=f"{intent.intent_id}:RESERVED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="AUTHORIZED",
+            next_state="RESERVED",
+            occurred_at=NOW,
+            source="test-gateway",
+        ),
+        now=NOW,
+        expires_at=NOW + timedelta(seconds=5),
+        claim_generation=claim_generation,
+    )
+
+    assert store.expire_reservations(NOW + timedelta(seconds=6)) == (intent.intent_id,)
+    assert not store.reservation_exists(intent.intent_id)
+    assert store.events(intent.intent_id)[-1].next_state == "EXPIRED"
+
+
+def test_lifecycle_store_reclaims_only_stale_claims_without_events() -> None:
+    store = LifecycleStore()
+    stale_after = timedelta(minutes=2)
+    first_generation = store.claim_execution(
+        "orphan-intent", "orphan-key", "intent-hash", now=NOW, stale_after=stale_after
+    )
+    assert first_generation == 1
+    assert not store.claim_execution(
+        "orphan-intent",
+        "orphan-key",
+        "intent-hash",
+        now=NOW + timedelta(minutes=1),
+        stale_after=stale_after,
+    )
+    second_generation = store.claim_execution(
+        "orphan-intent",
+        "orphan-key",
+        "intent-hash",
+        now=NOW + timedelta(minutes=3),
+        stale_after=stale_after,
+    )
+    assert second_generation == 2
+    stale_event = StateEvent(
+        event_id="orphan-intent:VALIDATED",
+        intent_id="orphan-intent",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW + timedelta(minutes=3),
+        source="test-engine",
+    )
+    try:
+        store.append_claimed_event(stale_event, first_generation)
+    except LifecycleConflict as error:
+        assert str(error) == "STALE_EXECUTION_CLAIM"
+    else:
+        raise AssertionError("stale gateway claim was allowed to write")
+    store.append_claimed_event(stale_event, second_generation)
+    store.append(
+        StateEvent(
+            event_id="dispatched-intent:VALIDATED",
+            intent_id="dispatched-intent",
+            previous_state="CREATED",
+            next_state="VALIDATED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+    )
+    dispatched_generation = store.claim_execution(
+        "dispatched-intent", "dispatch-key", "another-hash", now=NOW, stale_after=stale_after
+    )
+    assert dispatched_generation == 1
+    assert store.append_claimed_event(
+        StateEvent(
+            event_id="dispatched-intent:VALIDATED",
+            intent_id="dispatched-intent",
+            previous_state="CREATED",
+            next_state="VALIDATED",
+            occurred_at=NOW,
+            source="test-engine",
+        ),
+        dispatched_generation,
+    )
+    assert store.claim_execution(
+        "dispatched-intent",
+        "dispatch-key",
+        "another-hash",
+        now=NOW + timedelta(minutes=5),
+        stale_after=stale_after,
+    ) is None
 
 
 def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
@@ -645,6 +801,8 @@ def test_execution_gateway_keeps_timeout_unknown_and_never_retries() -> None:
         "SUBMITTED",
         "EXECUTION_UNKNOWN",
     ]
+    assert lifecycle.reservation_exists(intent.intent_id)
+    assert lifecycle.expire_reservations(NOW + timedelta(days=1)) == ()
     assert lifecycle.reservation_exists(intent.intent_id)
 
 
