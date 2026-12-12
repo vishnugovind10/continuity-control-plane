@@ -383,6 +383,17 @@ class StateEvent(StrictModel):
     next_state: str
     occurred_at: datetime
     source: str
+    evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
+        default=(), max_length=32
+    )
+
+    @model_validator(mode="after")
+    def unique_evidence_refs(self) -> StateEvent:
+        if any(not reference.strip() for reference in self.evidence_refs):
+            raise ValueError("event evidence references must not be blank")
+        if len(self.evidence_refs) != len(set(self.evidence_refs)):
+            raise ValueError("event evidence references must be unique")
+        return self
 
 
 class CustomerProfile(StrictModel):

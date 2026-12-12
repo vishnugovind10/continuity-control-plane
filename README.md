@@ -30,6 +30,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Reconciliation distinguishes `MATCHED`, `PARTIALLY_MATCHED`, `MISMATCHED`, `PENDING` and `INSUFFICIENT_EVIDENCE`; partial amounts are cross-checked and never count as institutional settlement.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
 - A scope-checked FastAPI reference service with credential-bound tenant stores for evaluation, fixture execution, observations, state inspection, reconciliation, evidence verification, and governed crypto inventory changes.
+- Separately scoped API recovery routes that record unknown execution resolution and settlement, retain evidence references and operator attribution, and release reservations only at the verified lifecycle transition. The API records an operator assertion; the host must verify source evidence.
 - An OIDC JWT access-token verification option using issuer-pinned JWKS, audience and expiry checks, scope enforcement, and identity-provider tenant claims.
 - A versioned cryptographic inventory with revision-bound migration approvals and ownership handoffs, plus Ed25519-verified discovery report ingestion against configured source keys.
 - Eight machine-readable scenarios and five example profiles.

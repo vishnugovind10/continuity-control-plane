@@ -2,13 +2,11 @@
 
 ## v0.1 — local reference
 
-Implemented: canonical core contracts; deterministic rule evaluation; local atomic reservations; fixture receipts; reconciliation; signed evidence; durable single-database lifecycle event log; seven synthetic scenarios; CLI; tests; JSON Schemas; public Vercel reference workspace.
+Implemented: canonical core contracts; deterministic rule evaluation; local atomic reservations; fixture receipts; reconciliation; signed evidence; durable single-database lifecycle event log; eight synthetic scenarios; CLI; tests; JSON Schemas; public Vercel reference workspace.
 
-## Next
+## Implemented reference capabilities
 
 Implemented: operator-recorded resolution of unknown outcomes without redispatch; transactional reservation release only on `SETTLEMENT_PENDING -> SETTLED`; canonical-byte mandate approval verification; signed root-to-leaf delegation checks with ancestor revocation and scope intersection; configurable observation freshness, source quorum, conflict and clock-skew checks; binding execution receipts to the authorized intent, key, beneficiary, asset and amount; fixture conformance coverage for provider idempotency and partial outcomes; and a versioned ledger reader contract with rule-snapshotted reconciliation and independently recomputed evidence.
-
-## Next
 
 Implemented: authenticated FastAPI reference boundary with per-token scopes, fail-closed deployment configuration, durable local evaluations/observations, fixture-only execution, inspection, reconciliation and synthetic evidence routes. See `docs/implementation/API.md`; production identity, tenant isolation and live adapters remain deployment work.
 
@@ -21,6 +19,16 @@ Implemented: signed cryptographic inventory discovery report ingestion. Ed25519 
 Implemented: optional OIDC JWKS authentication using the RFC 9068 `at+jwt` access-token profile. The API pins issuer, audience and RS256, requires the profile's `iat`, `jti` and `client_id` claims plus a configured tenant claim, and rejects ID tokens and generic JWTs. Static tokens remain for local development only. Added injectable operational snapshot and execution adapter interfaces. A host can source mandates, exposure, liquidity and observations from institution-controlled systems and provide its idempotent execution adapter; tests verify the trusted snapshot overrides client values and is rechecked before dispatch. No institutional connector is included; the API still defaults to caller assertions and fixture execution. Production identity lifecycle, tenant isolation and API deployment remain open; the Vercel site remains a static synthetic workspace.
 
 Implemented: lifecycle events now carry a database-sequence-bound SHA-256 chain. Existing SQLite logs are migrated on first open; later opens reject invalid chains. `continuity verify-lifecycle-log` recomputes the chain and can compare it with an independently stored head hash, which detects tail truncation. This is tamper-evident integrity checking, not tamper-proof storage; a privileged actor can rewrite the database and hashes unless the head is anchored outside it.
+
+Implemented: authenticated API recovery routes use separate execution-resolution and settlement-recording scopes, retain evidence references, attribute the operator, and use the store's atomic reservation release rules. They record operator assertions; the embedding institution remains responsible for independently verifying the referenced evidence.
+
+## Next implementation priorities
+
+- Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
+- Add institution-controlled snapshot and ledger readers plus provider-specific execution and observation adapters; preserve explicit idempotency and unknown-outcome handling.
+- Bind operator recovery to institution-approved identity, dual control, and source-verification workflows.
+- Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, backups, monitoring, and recovery.
+- Expand the static Vercel workspace into a configured institutional tenant experience only after its API, identity, and data boundaries exist.
 
 ## Out of scope for the first release
 

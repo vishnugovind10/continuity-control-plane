@@ -10,6 +10,17 @@
       "title": "Event Id",
       "type": "string"
     },
+    "evidence_refs": {
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 32,
+      "default": [],
+      "title": "Evidence Refs",
+      "type": "array"
+    },
     "intent_id": {
       "title": "Intent Id",
       "type": "string"

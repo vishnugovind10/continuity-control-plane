@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
+from typing import Literal
 from urllib.parse import urlparse
 
 import jwt
@@ -55,6 +56,7 @@ from continuity.models import (
     Reconciliation,
     ReconciliationRules,
     SignatureEnvelope,
+    StateEvent,
     StrictModel,
 )
 from continuity.scenarios import SCENARIOS, run_scenario
@@ -140,6 +142,8 @@ API_SCOPES = frozenset(
         "execute",
         "observe",
         "inspect",
+        "execution:resolve",
+        "settlement:record",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -285,6 +289,21 @@ class ReconciliationRequest(StrictModel):
 
 class VerifyEvidenceRequest(StrictModel):
     evidence_bundle: EvidenceBundle
+
+
+class ExecutionResolutionRequest(StrictModel):
+    event_id: str = Field(min_length=1, max_length=256)
+    outcome: Literal["EXECUTED", "FAILED"]
+    occurred_at: datetime
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=32)
+    idempotency_key: str = Field(min_length=1, max_length=256)
+
+
+class SettlementRecordRequest(StrictModel):
+    event_id: str = Field(min_length=1, max_length=256)
+    occurred_at: datetime
+    evidence_refs: tuple[str, ...] = Field(min_length=1, max_length=32)
+    idempotency_key: str = Field(min_length=1, max_length=256)
 
 
 @dataclass
@@ -698,6 +717,68 @@ def create_app(
             "execution_record": record.model_dump(mode="json") if record else None,
             "events": [event.model_dump(mode="json") for event in events],
             "reservation_held": service.store.reservation_exists(intent_id),
+        }
+
+    @api.post("/v1/intents/{intent_id}/resolve-execution")
+    def resolve_execution(
+        intent_id: str,
+        payload: ExecutionResolutionRequest,
+        principal: ApiPrincipal = Depends(require_principal("execution:resolve")),
+    ) -> dict[str, object]:
+        events = principal.service.store.events(intent_id)
+        if not events:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent state not found"
+            )
+        event = StateEvent(
+            event_id=payload.event_id,
+            intent_id=intent_id,
+            correlation_id=events[-1].correlation_id,
+            previous_state="EXECUTION_UNKNOWN",
+            next_state=payload.outcome,
+            occurred_at=payload.occurred_at,
+            source=f"operator:{principal.credential_id}",
+            evidence_refs=payload.evidence_refs,
+        )
+        try:
+            sequence = principal.service.store.resolve_unknown_execution(
+                event, payload.idempotency_key
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"intent_id": intent_id, "sequence": sequence, "state": payload.outcome}
+
+    @api.post("/v1/intents/{intent_id}/record-settlement")
+    def record_settlement(
+        intent_id: str,
+        payload: SettlementRecordRequest,
+        principal: ApiPrincipal = Depends(require_principal("settlement:record")),
+    ) -> dict[str, object]:
+        events = principal.service.store.events(intent_id)
+        if not events:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent state not found"
+            )
+        event = StateEvent(
+            event_id=payload.event_id,
+            intent_id=intent_id,
+            correlation_id=events[-1].correlation_id,
+            previous_state="SETTLEMENT_PENDING",
+            next_state="SETTLED",
+            occurred_at=payload.occurred_at,
+            source=f"operator:{principal.credential_id}",
+            evidence_refs=payload.evidence_refs,
+        )
+        try:
+            released = principal.service.store.settle_and_release_reservation(
+                event, payload.idempotency_key
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {
+            "intent_id": intent_id,
+            "state": "SETTLED",
+            "reservation_released": released,
         }
 
     @api.get("/v1/decisions/{intent_id}")

@@ -25,8 +25,10 @@ from continuity.gateway import ExecutionAdapter, OperationalSnapshot
 from continuity.models import (
     CryptoDiscoveryReport,
     CryptoInventoryRecord,
+    ExecutionReceipt,
     InstitutionalLedgerEntry,
     Observation,
+    StateEvent,
 )
 from continuity.reference_host import build_demo_app
 from continuity.scenarios import NOW, _base
@@ -37,6 +39,8 @@ FULL_SCOPES = frozenset(
         "execute",
         "observe",
         "inspect",
+        "execution:resolve",
+        "settlement:record",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -602,6 +606,115 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         restored = client.get(f"/v1/intents/{intent.intent_id}/state", headers=headers)
         assert restored.status_code == 200
         assert restored.json()["reservation_held"] is True
+
+
+def test_operator_recovery_routes_require_scopes_and_retain_evidence_references(tmp_path) -> None:
+    class UnknownAdapter(ExecutionAdapter):
+        def execute(self, intent, idempotency_key):
+            return ExecutionReceipt(
+                execution_id=f"exec-{intent.intent_id}",
+                intent_id=intent.intent_id,
+                idempotency_key=idempotency_key,
+                status="UNKNOWN",
+                beneficiary=intent.beneficiary,
+                asset=intent.asset,
+                amount=intent.amount,
+                network_finality=False,
+                observed_at=NOW,
+            )
+
+    intent, mandate = _base("api-recovery")
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+
+    def snapshot(_identity, _intent):
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, signing_key),
+            trusted_public_key=signing_key.public_key().public_bytes_raw(),
+            available_balance=Decimal("1000"),
+            observation_fresh=True,
+        )
+
+    app, _ = _app(
+        tmp_path,
+        execution_adapter=UnknownAdapter(),
+        operational_snapshot_provider=snapshot,
+    )
+    with TestClient(app) as client:
+        executed = client.post(
+            "/v1/intents/execute",
+            json={"intent": intent.model_dump(mode="json"), "idempotency_key": "recover-key"},
+            headers=_authorization(),
+        )
+        assert executed.status_code == 200
+        assert executed.json()["state"] == "EXECUTION_UNKNOWN"
+
+        no_scope_app, _ = _app(
+            tmp_path / "read-only",
+            credentials={
+                "reader": ApiCredential(
+                    "read-only-token-for-recovery-tests", frozenset({"inspect"})
+                )
+            },
+        )
+        with TestClient(no_scope_app) as read_client:
+            denied = read_client.post(
+                f"/v1/intents/{intent.intent_id}/resolve-execution",
+                json={
+                    "event_id": "operator-resolution-1",
+                    "outcome": "EXECUTED",
+                    "occurred_at": NOW.isoformat(),
+                    "evidence_refs": ["provider-lookup-001"],
+                    "idempotency_key": "recover-key",
+                },
+                headers=_authorization("read-only-token-for-recovery-tests"),
+            )
+        assert denied.status_code == 403
+
+        resolved = client.post(
+            f"/v1/intents/{intent.intent_id}/resolve-execution",
+            json={
+                "event_id": "operator-resolution-1",
+                "outcome": "EXECUTED",
+                "occurred_at": NOW.isoformat(),
+                "evidence_refs": ["provider-lookup-001"],
+                "idempotency_key": "recover-key",
+            },
+            headers=_authorization(),
+        )
+        assert resolved.status_code == 200
+        prior_events = app.state.api_service.store.events(intent.intent_id)
+        app.state.api_service.store.append(
+            StateEvent(
+                event_id="verified-settlement-pending",
+                intent_id=intent.intent_id,
+                correlation_id=prior_events[-1].correlation_id,
+                previous_state="EXECUTED",
+                next_state="SETTLEMENT_PENDING",
+                occurred_at=NOW,
+                source="verified-ledger-observer",
+                evidence_refs=("ledger-observation-001",),
+            )
+        )
+        settlement = client.post(
+            f"/v1/intents/{intent.intent_id}/record-settlement",
+            json={
+                "event_id": "operator-settlement-1",
+                "occurred_at": NOW.isoformat(),
+                "evidence_refs": ["ledger-close-001"],
+                "idempotency_key": "recover-key",
+            },
+            headers=_authorization(),
+        )
+        assert settlement.status_code == 200
+        assert settlement.json()["reservation_released"] is True
+        state = client.get(f"/v1/intents/{intent.intent_id}/state", headers=_authorization())
+
+    assert state.json()["events"][-3]["source"] == "operator:local-operator"
+    assert state.json()["events"][-3]["evidence_refs"] == ["provider-lookup-001"]
+    assert state.json()["events"][-1]["source"] == "operator:local-operator"
+    assert state.json()["events"][-1]["evidence_refs"] == ["ledger-close-001"]
+    assert state.json()["reservation_held"] is False
 
 
 def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(tmp_path) -> None:
