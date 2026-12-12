@@ -10,9 +10,10 @@
     "claims": {
       "authorised_intent_sha256": "33483d36010d766a2ccd5030af1a0bc72b966761ddba322dc5442c9ddadc2b1d",
       "institutional_ledger_amount": null,
-      "institutional_ledger_beneficiary": null
+      "institutional_ledger_beneficiary": null,
+      "institutional_ledger_entry": null
     },
-    "content_sha256": "c8e5f32a42b569051fa700e48b6bd4a4c27d806c1fa7ca013919f7b35245286c",
+    "content_sha256": "84e31e24fc862239494ffea4cd670549638748b04867a0eac9b67e4befa3374b",
     "decision": {
       "decision_id": "decision-intent-infrastructure-failure",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -89,7 +90,7 @@
     ],
     "reconciliation": null,
     "schema_version": "1.0",
-    "signature": "6a9f9242a607d76bf5569b90dbb3ab44f5e610c1d53ed86d8676dbc9316817124d4856ca342b441c5b5400a3a69ce9c1d0df2bdef304b6cd1bc91ccd2ed7a40a",
+    "signature": "bc86f43f7dc86a1f0f5fddee712c31d5ec707a56998bfaa85db8b6009e410f1c9b989969a905ad0912efc9c757faf8e399a69b2f90c6a91fcea0eac45bbdee08",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

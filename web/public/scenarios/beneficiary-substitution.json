@@ -9,9 +9,20 @@
     "claims": {
       "authorised_intent_sha256": "a0c35b0033bd302f500a9ad6d6350d7cb893eff8f0f91ede719caac79ce5cf20",
       "institutional_ledger_amount": "25",
-      "institutional_ledger_beneficiary": "beneficiary-1"
+      "institutional_ledger_beneficiary": "beneficiary-1",
+      "institutional_ledger_entry": {
+        "amount": "25",
+        "asset": "TOK",
+        "beneficiary": "beneficiary-1",
+        "intent_id": "intent-beneficiary-substitution",
+        "ledger_entry_id": "ledger-beneficiary-substitution",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "schema_version": "1.0",
+        "source": "independent-institutional-ledger",
+        "status": "SETTLED"
+      }
     },
-    "content_sha256": "c2464a6d99e547e49a2958b2d53058eebe25aa13b646dfa20cbe6fee32e867a7",
+    "content_sha256": "32da6df8c07f9fb22eefcdbfa40d5d68a84eac845761e360f2d11eeed68846fa",
     "decision": {
       "decision_id": "decision-intent-beneficiary-substitution",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -95,18 +106,34 @@
       }
     ],
     "reconciliation": {
+      "evaluated_at": "2026-01-01T12:00:00Z",
       "institutional_settlement": false,
       "intent_id": "intent-beneficiary-substitution",
+      "ledger_entry_id": "ledger-beneficiary-substitution",
+      "ledger_source": "independent-institutional-ledger",
       "network_finality": true,
       "reason_codes": [
         "BENEFICIARY_SUBSTITUTION"
       ],
-      "reconciliation_id": "recon-intent-beneficiary-substitution",
-      "schema_version": "1.0",
+      "reconciliation_id": "recon-intent-beneficiary-substitution-strict-ledger-settlement-ledger-beneficiary-substitution",
+      "rules": {
+        "accepted_ledger_statuses": [
+          "SETTLED"
+        ],
+        "amount_tolerance": "0",
+        "max_clock_skew_seconds": 30,
+        "max_ledger_age_seconds": 300,
+        "max_observation_age_seconds": 60,
+        "minimum_observation_sources": 1,
+        "require_finality": true,
+        "rules_id": "strict-ledger-settlement",
+        "schema_version": "1.0"
+      },
+      "schema_version": "2.0",
       "status": "MISMATCHED"
     },
     "schema_version": "1.0",
-    "signature": "6f08989e56b3871dabfe1a25fe9807d473b1181285715228814321ed51a2c2633f59f4c46c30e3f3cdb2f48f0f155b9b2a6b6b69c51acd1c94c82ca49be44001",
+    "signature": "48f5de69bc88070668b17377c7c8c2aa01033e5b821d965ca2c696f4d9e2c507c735e4dfcfbffb2e93201e22c2f5036c68959c26b9f05b585bc4bd169884f403",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

@@ -9,9 +9,10 @@
     "claims": {
       "authorised_intent_sha256": "e0a92d7d9ebcd86e3c2c98256fc15a701519ac1fb88230eab6949d96b30668bc",
       "institutional_ledger_amount": null,
-      "institutional_ledger_beneficiary": null
+      "institutional_ledger_beneficiary": null,
+      "institutional_ledger_entry": null
     },
-    "content_sha256": "e1b2a7db266eb9e1a086a3d62f79bd3cddfac90f43fce4ee781d0f901e403dff",
+    "content_sha256": "077a8db1669088e0db160af8149667287b57ba6a56b4ba511438da2756511fbb",
     "decision": {
       "decision_id": "decision-intent-pqc-downgrade",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -87,7 +88,7 @@
     ],
     "reconciliation": null,
     "schema_version": "1.0",
-    "signature": "716deb064017674ebe1c242de6e6f83e7cb1fdcec91fbab250eb7357d36482e5e3bfaee636d3e258f64bacba8d4d40701f0187681816d7ab7f418ac8c17a740d",
+    "signature": "d9d4cff1cdefe4d5055d097805417b6971528d6a613a3f13c02d690a9d0413f4d6714f4663c1db0714cb4c306511b3291fd1f9e9da46f732d1d38da4c6266a09",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

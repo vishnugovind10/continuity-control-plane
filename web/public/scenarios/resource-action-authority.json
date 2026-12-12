@@ -9,9 +9,10 @@
     "claims": {
       "authorised_intent_sha256": "5fc11fce6da369a4aac7f09fd91e19931f7ff7359a38a11a5580bf98c36f9f0f",
       "institutional_ledger_amount": null,
-      "institutional_ledger_beneficiary": null
+      "institutional_ledger_beneficiary": null,
+      "institutional_ledger_entry": null
     },
-    "content_sha256": "13c5d23c2f203dbac43f103bde83f93237bead7a37536f85e15e21f1a4c4f8b9",
+    "content_sha256": "c5068943a04be8f8192ebe528ef9e96fdd5d0dc6b440c2e74de2fa6a54a9ef01",
     "decision": {
       "decision_id": "decision-intent-resource-action-authority",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -87,7 +88,7 @@
     ],
     "reconciliation": null,
     "schema_version": "1.0",
-    "signature": "104997307e136dfb4466cfff5d9a59167329dae36148cd46042b28b9d506b16d16885ee37c4c4c9a30da15590184094bb5243d183196e5b5dc192005d17a4e08",
+    "signature": "2f095fb927e9efaa7b27d04a333367ffffcb48db36cb197e759b4196fc7fb45eab948cb42448620d0c001b15352aeb9703b23581fc50782c539755832258de00",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

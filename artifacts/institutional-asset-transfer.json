@@ -7,9 +7,20 @@
     "claims": {
       "authorised_intent_sha256": "05935154f44f453d817772aa7ab3a310495de8797920abbc6b46e2ad482de582",
       "institutional_ledger_amount": "25",
-      "institutional_ledger_beneficiary": "beneficiary-1"
+      "institutional_ledger_beneficiary": "beneficiary-1",
+      "institutional_ledger_entry": {
+        "amount": "25",
+        "asset": "TOK",
+        "beneficiary": "beneficiary-1",
+        "intent_id": "intent-institutional-asset-transfer",
+        "ledger_entry_id": "ledger-institutional-asset-transfer",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "schema_version": "1.0",
+        "source": "independent-institutional-ledger",
+        "status": "SETTLED"
+      }
     },
-    "content_sha256": "cdac20f05c13e56e88209b8c70769889bacaadc84fcc826073f066b0517e62fc",
+    "content_sha256": "ef064f90937cbc8e51bea4992bfc432f045e78e14cf529287392e2ba86c01ccf",
     "decision": {
       "decision_id": "decision-intent-institutional-asset-transfer",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -93,16 +104,32 @@
       }
     ],
     "reconciliation": {
+      "evaluated_at": "2026-01-01T12:00:00Z",
       "institutional_settlement": true,
       "intent_id": "intent-institutional-asset-transfer",
+      "ledger_entry_id": "ledger-institutional-asset-transfer",
+      "ledger_source": "independent-institutional-ledger",
       "network_finality": true,
       "reason_codes": [],
-      "reconciliation_id": "recon-intent-institutional-asset-transfer",
-      "schema_version": "1.0",
+      "reconciliation_id": "recon-intent-institutional-asset-transfer-strict-ledger-settlement-ledger-institutional-asset-transfer",
+      "rules": {
+        "accepted_ledger_statuses": [
+          "SETTLED"
+        ],
+        "amount_tolerance": "0",
+        "max_clock_skew_seconds": 30,
+        "max_ledger_age_seconds": 300,
+        "max_observation_age_seconds": 60,
+        "minimum_observation_sources": 1,
+        "require_finality": true,
+        "rules_id": "strict-ledger-settlement",
+        "schema_version": "1.0"
+      },
+      "schema_version": "2.0",
       "status": "MATCHED"
     },
     "schema_version": "1.0",
-    "signature": "edde3864d7b1b003ec5e23ebe4d8ab1a3f5b2aead06f764d6312ce0aa1757628cb51409b66e64c2a557275feb53784248169d2fe244a71ec27857baab1c27801",
+    "signature": "241f8c22552723aa3b49d5b0b722da0be58e7f575ca657e3162b95a1291c18d85568c9b0b3907da3b0b263d037b0125648f7f436ae128d9f7aed4abe4156fc0c",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

@@ -1,7 +1,8 @@
 {
   "assurance_outcome": "ABSTAIN",
   "assurance_reason_codes": [
-    "INSTITUTIONAL_LEDGER_DIVERGENCE"
+    "INSTITUTIONAL_LEDGER_AMOUNT_MISMATCH",
+    "INSTITUTIONAL_LEDGER_BENEFICIARY_MISMATCH"
   ],
   "decision": "GO",
   "evidence_bundle": {
@@ -9,9 +10,20 @@
     "claims": {
       "authorised_intent_sha256": "0cc9779282fc34316e462da3ef4d758113daa062c433cf00a2c75a1e38818cb5",
       "institutional_ledger_amount": "24",
-      "institutional_ledger_beneficiary": "unexpected-beneficiary"
+      "institutional_ledger_beneficiary": "unexpected-beneficiary",
+      "institutional_ledger_entry": {
+        "amount": "24",
+        "asset": "TOK",
+        "beneficiary": "unexpected-beneficiary",
+        "intent_id": "intent-settlement-divergence",
+        "ledger_entry_id": "ledger-settlement-divergence",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "schema_version": "1.0",
+        "source": "independent-institutional-ledger",
+        "status": "SETTLED"
+      }
     },
-    "content_sha256": "88b0bb6a6ea228b9cd00dbb4c6af5aac01f12b768ed50f90858c8088fc3ad2c3",
+    "content_sha256": "b4d5cf2d8c24554b6889549102345a3c23d4842af07d0b9c040b605c0bfb23bf",
     "decision": {
       "decision_id": "decision-intent-settlement-divergence",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -95,18 +107,35 @@
       }
     ],
     "reconciliation": {
+      "evaluated_at": "2026-01-01T12:00:00Z",
       "institutional_settlement": false,
       "intent_id": "intent-settlement-divergence",
+      "ledger_entry_id": "ledger-settlement-divergence",
+      "ledger_source": "independent-institutional-ledger",
       "network_finality": true,
       "reason_codes": [
-        "INSTITUTIONAL_LEDGER_DIVERGENCE"
+        "INSTITUTIONAL_LEDGER_AMOUNT_MISMATCH",
+        "INSTITUTIONAL_LEDGER_BENEFICIARY_MISMATCH"
       ],
-      "reconciliation_id": "recon-intent-settlement-divergence",
-      "schema_version": "1.0",
+      "reconciliation_id": "recon-intent-settlement-divergence-strict-ledger-settlement-ledger-settlement-divergence",
+      "rules": {
+        "accepted_ledger_statuses": [
+          "SETTLED"
+        ],
+        "amount_tolerance": "0",
+        "max_clock_skew_seconds": 30,
+        "max_ledger_age_seconds": 300,
+        "max_observation_age_seconds": 60,
+        "minimum_observation_sources": 1,
+        "require_finality": true,
+        "rules_id": "strict-ledger-settlement",
+        "schema_version": "1.0"
+      },
+      "schema_version": "2.0",
       "status": "MISMATCHED"
     },
     "schema_version": "1.0",
-    "signature": "5738d4488a318727796d7b7b3a632fb473abdc37a34fca607d91138edaa27d504c4e421a58054f95b0a6d7c4935ec5dbf468d85349a97d2c3a0f60269651c10f",
+    "signature": "32394617eadb0f3f5b7eb2d9e5e9874a9c9d4eb1237283b27da37fd824e5ac4a4c9ffa091b9284aaa62ddc90f5aaeba1d639df7bca0ec988b939dc6a0effe303",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },
