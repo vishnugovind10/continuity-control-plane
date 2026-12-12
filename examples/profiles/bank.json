@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0", "profile_id": "bank-reference", "customer_type": "bank",
+  "focus_areas": ["tokenised-deposits", "payments", "liquidity", "collateral", "settlement", "treasury-delegation", "reconciliation"],
+  "resource_id": "treasury-account-synthetic", "actions": ["payment", "transfer", "collateral_move"],
+  "assets": ["SYNTH-DEP", "SYNTH-CASH"], "max_transaction": "10000", "max_exposure": "50000"
+}

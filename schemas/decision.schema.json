@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "DecisionKind": {
+      "enum": [
+        "GO",
+        "CONDITIONAL",
+        "NO_GO",
+        "ABSTAIN"
+      ],
+      "title": "DecisionKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "decision_id": {
+      "title": "Decision Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/DecisionKind"
+    },
+    "reason_codes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reason Codes",
+      "type": "array"
+    },
+    "evaluated_at": {
+      "format": "date-time",
+      "title": "Evaluated At",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "policy_version": {
+      "default": "local-reference-v1",
+      "title": "Policy Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "decision_id",
+    "intent_id",
+    "outcome",
+    "reason_codes",
+    "evaluated_at",
+    "expires_at"
+  ],
+  "title": "Decision",
+  "type": "object"
+}

@@ -1,0 +1,111 @@
+# Continuity Control Plane
+
+Continuity is a small, vendor-neutral reference implementation for checking that an operation authorized by an institution is the operation later executed, observed, reconciled and evidenced across separate systems.
+
+An identity provider, signer, payment rail, custody platform, ledger or blockchain can each report local success. That local response alone does not establish that the institutional intent was authorized, completed as intended, or reconciled with the institution's books.
+
+The core invariant is explicit:
+
+```text
+AUTHORISED_INTENT → OBSERVED_EXECUTION → VERIFIED_CONSEQUENCE
+```
+
+Each stage has its own data and decision. Network finality is not institutional settlement. A hash or signature protects evidence integrity; it does not prove the truth of the source observation.
+
+## Current implementation
+
+This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. It implements:
+
+- Strict Pydantic contracts for intents, mandates, decisions, execution receipts, observations, reconciliation and evidence.
+- Ed25519 signatures for mandate snapshots and evidence bundles.
+- Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
+- A local SQLite reservation ledger with an atomic balance check and idempotency key.
+- A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
+- Six machine-readable scenarios and five example profiles.
+- JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
+
+The ledger coordinates only one local SQLite database. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
+
+## Lifecycle
+
+```mermaid
+flowchart LR
+  I[Intent] --> A[Authority]
+  A --> D[Economic and policy decision]
+  D --> R[Reservation]
+  R --> X[Execution adapter]
+  X --> O[Independent observations]
+  O --> C[Cross-system reconciliation]
+  C --> E[Signed evidence bundle]
+  E --> V[Standalone verification]
+```
+
+`GO`, `CONDITIONAL`, `NO_GO` and `ABSTAIN` are distinct decision outcomes. Unavailable or stale critical information produces `ABSTAIN`; explicit policy violations produce `NO_GO`.
+
+## Quick start
+
+Requires Python 3.11 or newer.
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -e ".[dev]"
+continuity list-scenarios
+continuity run-scenario settlement-divergence
+continuity run-all --output-dir artifacts
+continuity verify-evidence artifacts/institutional-asset-transfer.json
+pytest
+ruff check .
+pip-audit
+```
+
+Example: `settlement-divergence` reports pre-execution `decision: GO`, but final `assurance_outcome: ABSTAIN`, `network_finality: true`, `reconciliation_status: MISMATCHED` and `institutional_settlement: false`. Every `run-all` JSON document includes the complete signed bundle and can be verified without rerunning the scenario.
+
+## Scenarios
+
+| Scenario | Expected behavior |
+| --- | --- |
+| `institutional-asset-transfer` | Authorized fixture transfer, finality observation and matched institutional outcome |
+| `agentic-payment` | Shows a permitted action and rejects an aggregate institutional limit breach; includes counterparty, revocation and delegation escalation checks |
+| `settlement-divergence` | Network finality is retained while a different institutional beneficiary produces mismatch |
+| `beneficiary-substitution` | Execution receipt beneficiary differs from the authorized intent |
+| `pqc-downgrade` | Classical fallback violates a policy requiring modeled hybrid capability |
+| `infrastructure-failure` | Stale degraded observation leaves execution unresolved and abstains |
+| `resource-action-authority` | Wallet access does not confer transfer authority |
+
+## Integrating an adapter
+
+An adapter should accept an immutable, validated intent and idempotency key, return a typed receipt, preserve unknown outcomes, and report its own finality semantics. A separate observation source should report external state with source identity, timestamp, freshness and provenance. Map external data into the versioned contracts in `schemas/`; do not make the fixture adapter appear to be a vendor integration.
+
+This repository does not yet provide a production API, authentication layer, live adapter, distributed reservation service, durable event store, human-approval workflow, or institution-specific policy pack. Do not expose it as an unauthenticated execution service.
+
+Policy evaluation requires a caller to explicitly assert that required evidence is fresh; the default is `ABSTAIN`. A production integration must replace that fixture-level assertion with source-verified observations.
+
+## Independently verifying evidence
+
+The CLI verifier checks schema, deterministic bundle digest, binding to the exact intent, Ed25519 signature, and the intent identifiers in the decision and receipt:
+
+```bash
+continuity verify-evidence artifacts/settlement-divergence.json
+```
+
+Verification means the serialized bundle has not changed since signing and its internal identifiers agree. It does not validate whether a source told the truth, whether the public key is institutionally trusted, whether signatures were created under an approved key ceremony, or whether an adapter's observation is independent in production.
+
+## Research lineage
+
+The design was informed by the public source projects documented in [the repository audit](docs/research/EXISTING_REPOSITORY_AUDIT.md), including agent authority and warrants, payment economics, settlement state, cross-system assurance, scoped evidence and cryptographic trust continuity. No upstream source files are copied into this repository. Specialist projects remain independent; implementation status and license observations are recorded in the audit.
+
+## Further reading
+
+- [Specification](SPECIFICATION.md)
+- [Threat model](THREAT_MODEL.md)
+- [Industry problem map](docs/research/INDUSTRY_PROBLEM_MAP.md)
+- [Roadmap](ROADMAP.md)
+- [Security policy](SECURITY.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Scenario definitions](docs/scenarios/)
+
+## License
+
+Original code and documentation in this repository are released under Apache-2.0. External projects are cited and linked; their code, data, logos and licenses are not relicensed here.

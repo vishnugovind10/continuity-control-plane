@@ -1,0 +1,104 @@
+{
+  "assurance_outcome": "NO_GO",
+  "assurance_reason_codes": [
+    "ACTION_NOT_AUTHORIZED"
+  ],
+  "decision": "NO_GO",
+  "evidence_bundle": {
+    "bundle_id": "bundle-intent-resource-action-authority",
+    "claims": {
+      "authorised_intent_sha256": "5fc11fce6da369a4aac7f09fd91e19931f7ff7359a38a11a5580bf98c36f9f0f",
+      "institutional_ledger_amount": null,
+      "institutional_ledger_beneficiary": null
+    },
+    "content_sha256": "13c5d23c2f203dbac43f103bde83f93237bead7a37536f85e15e21f1a4c4f8b9",
+    "decision": {
+      "decision_id": "decision-intent-resource-action-authority",
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "expires_at": "2026-01-01T13:00:00Z",
+      "intent_id": "intent-resource-action-authority",
+      "outcome": "NO_GO",
+      "policy_version": "local-reference-v1",
+      "reason_codes": [
+        "ACTION_NOT_AUTHORIZED"
+      ],
+      "schema_version": "1.0"
+    },
+    "execution": null,
+    "intent": {
+      "action": "transfer",
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "correlation_id": "corr-resource-action-authority",
+      "created_at": "2026-01-01T12:00:00Z",
+      "domain": "fixture-network",
+      "evidence_refs": [],
+      "expires_at": "2026-01-01T13:00:00Z",
+      "initiator": "agent-1",
+      "intent_id": "intent-resource-action-authority",
+      "intent_type": "asset_transfer",
+      "resource_id": "wallet-1",
+      "schema_version": "1.0",
+      "unit": "TOK"
+    },
+    "mandate_id": "mandate-demo",
+    "mandate_signature": {
+      "algorithm": "ed25519",
+      "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+      "schema_version": "1.0",
+      "signature": "855c54da2017adf4bc76bfba5b5e5a682d76ff6aa529eaa261ddb90270adcf7827ef0c48056222fc68b2da1bdd3fd471c5c262903fba24ae57565504da33240e"
+    },
+    "mandate_snapshot": {
+      "actions": [
+        "read"
+      ],
+      "assets": [
+        "TOK"
+      ],
+      "counterparties": [
+        "beneficiary-1"
+      ],
+      "delegation_depth": 2,
+      "mandate_id": "mandate-demo",
+      "max_exposure": "100",
+      "max_transaction": "50",
+      "parent_mandate_id": null,
+      "resources": [
+        "wallet-1"
+      ],
+      "revoked": false,
+      "schema_version": "1.0",
+      "subject": "agent-1",
+      "valid_from": "2025-12-31T12:00:00Z",
+      "valid_until": "2026-01-02T12:00:00Z"
+    },
+    "observations": [
+      {
+        "fresh": true,
+        "observation_id": "obs-resource-action-authority",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "provenance": "independent-fixture-source",
+        "schema_version": "1.0",
+        "source": "fixture-observer",
+        "status": "FINALIZED",
+        "subject": "fixture-network"
+      }
+    ],
+    "reconciliation": null,
+    "schema_version": "1.0",
+    "signature": "104997307e136dfb4466cfff5d9a59167329dae36148cd46042b28b9d506b16d16885ee37c4c4c9a30da15590184094bb5243d183196e5b5dc192005d17a4e08",
+    "signature_algorithm": "ed25519",
+    "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
+  },
+  "evidence_integrity": "VERIFIED_INTEGRITY",
+  "execution_status": "NOT_SUBMITTED",
+  "institutional_settlement": false,
+  "intent_id": "intent-resource-action-authority",
+  "network_finality": false,
+  "reason_codes": [
+    "ACTION_NOT_AUTHORIZED"
+  ],
+  "reconciliation_status": "NOT_STARTED",
+  "scenario": "resource-action-authority"
+}

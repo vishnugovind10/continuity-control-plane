@@ -1,0 +1,121 @@
+{
+  "assurance_outcome": "ABSTAIN",
+  "assurance_reason_codes": [
+    "INSTITUTIONAL_LEDGER_DIVERGENCE"
+  ],
+  "decision": "GO",
+  "evidence_bundle": {
+    "bundle_id": "bundle-intent-settlement-divergence",
+    "claims": {
+      "authorised_intent_sha256": "0cc9779282fc34316e462da3ef4d758113daa062c433cf00a2c75a1e38818cb5",
+      "institutional_ledger_amount": "24",
+      "institutional_ledger_beneficiary": "unexpected-beneficiary"
+    },
+    "content_sha256": "88b0bb6a6ea228b9cd00dbb4c6af5aac01f12b768ed50f90858c8088fc3ad2c3",
+    "decision": {
+      "decision_id": "decision-intent-settlement-divergence",
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "expires_at": "2026-01-01T13:00:00Z",
+      "intent_id": "intent-settlement-divergence",
+      "outcome": "GO",
+      "policy_version": "local-reference-v1",
+      "reason_codes": [],
+      "schema_version": "1.0"
+    },
+    "execution": {
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "execution_id": "exec-settlement-divergence",
+      "idempotency_key": "settlement-divergence",
+      "intent_id": "intent-settlement-divergence",
+      "network_finality": true,
+      "observed_at": "2026-01-01T00:00:00Z",
+      "schema_version": "1.0",
+      "status": "CONFIRMED"
+    },
+    "intent": {
+      "action": "transfer",
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "correlation_id": "corr-settlement-divergence",
+      "created_at": "2026-01-01T12:00:00Z",
+      "domain": "fixture-network",
+      "evidence_refs": [],
+      "expires_at": "2026-01-01T13:00:00Z",
+      "initiator": "agent-1",
+      "intent_id": "intent-settlement-divergence",
+      "intent_type": "asset_transfer",
+      "resource_id": "wallet-1",
+      "schema_version": "1.0",
+      "unit": "TOK"
+    },
+    "mandate_id": "mandate-demo",
+    "mandate_signature": {
+      "algorithm": "ed25519",
+      "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+      "schema_version": "1.0",
+      "signature": "8c04434909fb6c8419479a31ba6ee21b8e119f5afef842a1138b5ae68e86eafa802c8e6b9cd7d360624d2ae236370ccd8c5f779b3da9455473eecd34d0e99f0c"
+    },
+    "mandate_snapshot": {
+      "actions": [
+        "transfer"
+      ],
+      "assets": [
+        "TOK"
+      ],
+      "counterparties": [
+        "beneficiary-1"
+      ],
+      "delegation_depth": 2,
+      "mandate_id": "mandate-demo",
+      "max_exposure": "100",
+      "max_transaction": "50",
+      "parent_mandate_id": null,
+      "resources": [
+        "wallet-1"
+      ],
+      "revoked": false,
+      "schema_version": "1.0",
+      "subject": "agent-1",
+      "valid_from": "2025-12-31T12:00:00Z",
+      "valid_until": "2026-01-02T12:00:00Z"
+    },
+    "observations": [
+      {
+        "fresh": true,
+        "observation_id": "obs-settlement-divergence",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "provenance": "independent-fixture-source",
+        "schema_version": "1.0",
+        "source": "fixture-observer",
+        "status": "FINALIZED",
+        "subject": "fixture-network"
+      }
+    ],
+    "reconciliation": {
+      "institutional_settlement": false,
+      "intent_id": "intent-settlement-divergence",
+      "network_finality": true,
+      "reason_codes": [
+        "INSTITUTIONAL_LEDGER_DIVERGENCE"
+      ],
+      "reconciliation_id": "recon-intent-settlement-divergence",
+      "schema_version": "1.0",
+      "status": "MISMATCHED"
+    },
+    "schema_version": "1.0",
+    "signature": "5738d4488a318727796d7b7b3a632fb473abdc37a34fca607d91138edaa27d504c4e421a58054f95b0a6d7c4935ec5dbf468d85349a97d2c3a0f60269651c10f",
+    "signature_algorithm": "ed25519",
+    "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
+  },
+  "evidence_integrity": "VERIFIED_INTEGRITY",
+  "execution_status": "CONFIRMED",
+  "institutional_settlement": false,
+  "intent_id": "intent-settlement-divergence",
+  "network_finality": true,
+  "reason_codes": [],
+  "reconciliation_status": "MISMATCHED",
+  "scenario": "settlement-divergence"
+}

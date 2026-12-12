@@ -1,0 +1,22 @@
+# Threat model
+
+This lightweight STRIDE-oriented model covers the local reference engine and its intended integration boundary. It is not a formal security review.
+
+| Threat | Example | Current control | Remaining exposure |
+| --- | --- | --- | --- |
+| Spoofing | Agent presents another actor's mandate | Subject binding; Ed25519 mandate signature helper | No institutional identity or key registry |
+| Tampering | Intent changed after approval; evidence edited | Immutable models, canonical digest, signature verification | Source statements can still be false |
+| Repudiation | Actor disputes the approval or receipt | Signed bytes, identifiers and trace bundle | No trusted timestamp or external audit anchor |
+| Information disclosure | Bundle exposes account or counterparty data | Synthetic examples; no secrets included | No privacy/disclosure controls for production data |
+| Denial of service | Provider unavailable or stale | Preserve `ABSTAIN`/unknown state | No HA, rate limits or recovery orchestration |
+| Elevation of privilege | Resource access mistaken for transfer permission; delegation expands scope | Separate resource/action checks; bounded model | Delegation-chain evaluation is not implemented beyond fields |
+| Replay/duplicate | Retry creates a second transfer | Local idempotency key in SQLite fixture | Adapter-scoped idempotency and external replay controls are future work |
+| Beneficiary substitution | Receipt names another beneficiary | Reconciliation against immutable intent | Real observation authenticity depends on adapters |
+| Stale/forged observation | Old provider response appears current | Freshness field and explicit stale result | No clock authority or multi-source quorum |
+| Conflicting sources | Two infrastructure providers disagree | Status can remain unresolved | Conflict resolution policy is future work |
+| Crypto downgrade | Hybrid capability claim falls back to classical | Fixture policy reason code | No live protocol negotiation inspection |
+| Ledger divergence | Chain and institution record different outcome | Separate finality and settlement fields | No real ledger connector |
+| Clock failure | Wrong local time changes mandate validity | Explicit UTC in fixtures | Clock synchronization and bounded skew policy are future work |
+| Supply chain | Malicious package or workflow change | Small pinned-range dependency set; CI | No reproducible build attestation or full SBOM policy yet |
+
+Production integrations require authenticated principals, independent key management, authorization revalidation at dispatch, secure time, secret management, replay protection at the adapter boundary, monitored dependencies, privacy controls and an institution-specific operational resilience plan.

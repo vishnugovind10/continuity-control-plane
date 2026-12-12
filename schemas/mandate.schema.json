@@ -1,0 +1,122 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "mandate_id": {
+      "title": "Mandate Id",
+      "type": "string"
+    },
+    "subject": {
+      "title": "Subject",
+      "type": "string"
+    },
+    "resources": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Resources",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "actions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Actions",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "assets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assets",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "counterparties": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Counterparties",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "max_transaction": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Max Transaction"
+    },
+    "max_exposure": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Max Exposure"
+    },
+    "valid_from": {
+      "format": "date-time",
+      "title": "Valid From",
+      "type": "string"
+    },
+    "valid_until": {
+      "format": "date-time",
+      "title": "Valid Until",
+      "type": "string"
+    },
+    "revoked": {
+      "default": false,
+      "title": "Revoked",
+      "type": "boolean"
+    },
+    "delegation_depth": {
+      "default": 0,
+      "maximum": 8,
+      "minimum": 0,
+      "title": "Delegation Depth",
+      "type": "integer"
+    },
+    "parent_mandate_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Mandate Id"
+    }
+  },
+  "required": [
+    "mandate_id",
+    "subject",
+    "resources",
+    "actions",
+    "assets",
+    "counterparties",
+    "max_transaction",
+    "max_exposure",
+    "valid_from",
+    "valid_until"
+  ],
+  "title": "Mandate",
+  "type": "object"
+}

@@ -1,0 +1,214 @@
+"""Reproducible synthetic scenarios and signed evidence output."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from continuity.engine import (
+    create_evidence,
+    delegate_mandate,
+    evaluate,
+    fixture_execute,
+    reconcile,
+    verify_evidence,
+)
+from continuity.models import DecisionKind, Intent, Mandate, Observation
+
+NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
+SCENARIOS = (
+    "institutional-asset-transfer",
+    "agentic-payment",
+    "settlement-divergence",
+    "beneficiary-substitution",
+    "pqc-downgrade",
+    "infrastructure-failure",
+    "resource-action-authority",
+)
+
+
+def _base(name: str = "demo") -> tuple[Intent, Mandate]:
+    intent = Intent(
+        intent_id=f"intent-{name}",
+        intent_type="asset_transfer",
+        initiator="agent-1",
+        beneficiary="beneficiary-1",
+        resource_id="wallet-1",
+        action="transfer",
+        asset="TOK",
+        amount=Decimal("25"),
+        unit="TOK",
+        domain="fixture-network",
+        created_at=NOW,
+        expires_at=NOW + timedelta(hours=1),
+        correlation_id=f"corr-{name}",
+    )
+    mandate = Mandate(
+        mandate_id="mandate-demo",
+        subject="agent-1",
+        resources=frozenset({"wallet-1"}),
+        actions=frozenset({"transfer"}),
+        assets=frozenset({"TOK"}),
+        counterparties=frozenset({"beneficiary-1"}),
+        max_transaction=Decimal("50"),
+        max_exposure=Decimal("100"),
+        valid_from=NOW - timedelta(days=1),
+        valid_until=NOW + timedelta(days=1),
+        delegation_depth=2,
+    )
+    return intent, mandate
+
+
+def run_scenario(name: str) -> tuple[dict[str, object], object]:
+    if name not in SCENARIOS:
+        raise ValueError(f"unknown scenario: {name}")
+    intent, mandate = _base(name)
+    options: dict[str, object] = {}
+    if name == "agentic-payment":
+        permitted = evaluate(intent, mandate, now=NOW, observation_fresh=True)
+        intent = intent.model_copy(update={"intent_type": "payment", "amount": Decimal("25")})
+        options["institutional_limit"] = Decimal("20")
+    elif name == "pqc-downgrade":
+        options.update(require_hybrid=True, crypto_negotiated="CLASSICAL")
+    elif name == "resource-action-authority":
+        mandate = mandate.model_copy(update={"actions": frozenset({"read"})})
+    decision = evaluate(
+        intent,
+        mandate,
+        now=NOW,
+        observation_fresh=name != "infrastructure-failure",
+        **options,
+    )
+    receipt = None
+    observation = Observation(
+        observation_id=f"obs-{name}",
+        source="fixture-observer",
+        subject="fixture-network",
+        status="FINALIZED",
+        observed_at=NOW,
+        fresh=name != "infrastructure-failure",
+        provenance="independent-fixture-source",
+    )
+    ledger_beneficiary = intent.beneficiary
+    if name in {"settlement-divergence", "beneficiary-substitution"}:
+        receipt = fixture_execute(intent, name)
+        if name == "settlement-divergence":
+            ledger_beneficiary = "unexpected-beneficiary"
+        else:
+            receipt = fixture_execute(intent, name, beneficiary="substituted-beneficiary")
+    elif name == "institutional-asset-transfer":
+        receipt = fixture_execute(intent, name)
+    elif name == "infrastructure-failure":
+        decision = decision.model_copy(
+            update={
+                "outcome": DecisionKind.ABSTAIN,
+                "reason_codes": ("EXECUTION_STATUS_UNKNOWN", "PROVIDER_DEGRADED"),
+            }
+        )
+        observation = observation.model_copy(update={"status": "DEGRADED", "fresh": False})
+    reconciliation = (
+        reconcile(
+            intent,
+            receipt,
+            ledger_beneficiary=ledger_beneficiary if receipt else None,
+            ledger_amount=intent.amount
+            if receipt and name != "settlement-divergence"
+            else Decimal("24")
+            if receipt
+            else None,
+            observation=observation if receipt else None,
+        )
+        if receipt
+        else None
+    )
+    # Fixed test key: public scenarios are reproducible; never use this key for real assets.
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("1f" * 32))
+    bundle = create_evidence(
+        intent,
+        mandate,
+        decision,
+        key,
+        execution=receipt,
+        observations=(observation,),
+        reconciliation=reconciliation,
+        ledger_beneficiary=ledger_beneficiary if receipt else None,
+        ledger_amount=(Decimal("24") if name == "settlement-divergence" else intent.amount)
+        if receipt
+        else None,
+    )
+    valid, verifier_result = verify_evidence(bundle)
+    result = {
+        "scenario": name,
+        "intent_id": intent.intent_id,
+        "decision": decision.outcome.value,
+        "reason_codes": list(decision.reason_codes),
+        "execution_status": receipt.status if receipt else "NOT_SUBMITTED",
+        "network_finality": receipt.network_finality if receipt else False,
+        "reconciliation_status": reconciliation.status if reconciliation else "NOT_STARTED",
+        "institutional_settlement": reconciliation.institutional_settlement
+        if reconciliation
+        else False,
+        "assurance_outcome": (
+            "GO"
+            if reconciliation and reconciliation.status == "MATCHED"
+            else "ABSTAIN"
+            if reconciliation and reconciliation.status != "MATCHED"
+            else decision.outcome.value
+        ),
+        "assurance_reason_codes": list(
+            reconciliation.reason_codes
+            if reconciliation and reconciliation.status != "MATCHED"
+            else decision.reason_codes
+        ),
+        "evidence_integrity": verifier_result if valid else "INVALID",
+        "evidence_bundle": bundle.model_dump(mode="json"),
+    }
+    if name == "agentic-payment":
+        above_limit = evaluate(
+            intent.model_copy(update={"amount": Decimal("60")}), mandate, now=NOW
+        )
+        wrong_payee = evaluate(
+            intent.model_copy(update={"beneficiary": "unlisted-payee"}), mandate, now=NOW
+        )
+        revoked = evaluate(intent, mandate.model_copy(update={"revoked": True}), now=NOW)
+        try:
+            delegate_mandate(
+                mandate,
+                mandate_id="mandate-escalation",
+                subject="agent-child",
+                resources=mandate.resources,
+                actions=frozenset({"mint"}),
+                assets=mandate.assets,
+                counterparties=mandate.counterparties,
+                max_transaction=Decimal("1"),
+                max_exposure=Decimal("1"),
+                valid_from=mandate.valid_from,
+                valid_until=mandate.valid_until,
+            )
+            escalation = "UNEXPECTEDLY_ALLOWED"
+        except ValueError as error:
+            escalation = str(error)
+        result["adversarial_checks"] = {
+            "permitted_payment": permitted.outcome.value,
+            "above_mandate_limit": list(above_limit.reason_codes),
+            "unapproved_counterparty": list(wrong_payee.reason_codes),
+            "revoked_before_execution": list(revoked.reason_codes),
+            "delegation_escalation": escalation,
+        }
+    return result, bundle
+
+
+def run_all(output_dir: Path) -> list[dict[str, object]]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    results = []
+    for name in SCENARIOS:
+        result, _ = run_scenario(name)
+        path = output_dir / f"{name}.json"
+        import json
+
+        path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        results.append({key: value for key, value in result.items() if key != "evidence_bundle"})
+    return results

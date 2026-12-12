@@ -1,0 +1,47 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "reconciliation_id": {
+      "title": "Reconciliation Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "reason_codes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reason Codes",
+      "type": "array"
+    },
+    "network_finality": {
+      "title": "Network Finality",
+      "type": "boolean"
+    },
+    "institutional_settlement": {
+      "title": "Institutional Settlement",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "reconciliation_id",
+    "intent_id",
+    "status",
+    "reason_codes",
+    "network_finality",
+    "institutional_settlement"
+  ],
+  "title": "Reconciliation",
+  "type": "object"
+}

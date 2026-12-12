@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0", "profile_id": "autonomous-agent-reference", "customer_type": "autonomous_agent_provider",
+  "focus_areas": ["machine-identities", "delegated-mandates", "spending-limits", "aggregate-exposure", "resource-consumption", "revocation", "consequence-verification"],
+  "resource_id": "agent-wallet-synthetic", "actions": ["payment", "transfer"],
+  "assets": ["SYNTH-CASH"], "max_transaction": "100", "max_exposure": "1000"
+}

@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "event_id": {
+      "title": "Event Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "previous_state": {
+      "title": "Previous State",
+      "type": "string"
+    },
+    "next_state": {
+      "title": "Next State",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event_id",
+    "intent_id",
+    "previous_state",
+    "next_state",
+    "occurred_at",
+    "source"
+  ],
+  "title": "StateEvent",
+  "type": "object"
+}

@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0", "profile_id": "infrastructure-provider-reference", "customer_type": "infrastructure_provider",
+  "focus_areas": ["nodes", "validators", "availability", "provider-dependencies", "cryptographic-capabilities", "infrastructure-obligations"],
+  "resource_id": "validator-cluster-synthetic", "actions": ["observe", "operate", "failover"],
+  "assets": ["COMPUTE-UNIT"], "max_transaction": "1000", "max_exposure": "10000"
+}
