@@ -140,4 +140,25 @@ describe("workspace keyboard interaction", () => {
       "is not connected to this static workspace",
     );
   });
+
+  it("exposes readiness and evaluation without an execution action", async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const liveApi = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Live API",
+    );
+    await act(() => liveApi?.click());
+
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    expect(container.querySelector("#api-request-json")).not.toBeNull();
+    expect(container.textContent).toContain("not saved in browser storage");
+    expect(
+      Array.from(container.querySelectorAll("button")).some((button) =>
+        button.textContent?.toLowerCase().includes("execute"),
+      ),
+    ).toBe(false);
+  });
 });

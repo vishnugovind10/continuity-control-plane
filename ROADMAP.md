@@ -34,13 +34,15 @@ Implemented: authenticated API reconciliation can use `HttpJsonInstitutionalLedg
 
 Implemented: every API reconciliation appends its complete input snapshot, source mode, actor label and result to the tenant's SQLite reconciliation history. Latest and historical records can be retrieved through scoped API routes. The history has its own hash chain and offline verifier; external head anchoring remains a deployment responsibility.
 
+Implemented: the Vercel workspace can connect to an institution-operated API for readiness checks and intent evaluation. The API supports an exact-origin CORS allowlist; the browser client keeps bearer credentials in page memory and exposes no execution route. It does not host the API or provide OIDC browser sign-in.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
 - Add institution-controlled snapshot and ledger readers plus provider-specific execution and observation adapters; preserve explicit idempotency and unknown-outcome handling.
 - Supply institution-operated recovery evidence verifier and source readers with authenticated provenance and identity lifecycle controls.
 - Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, backups, monitoring, and recovery.
-- Expand the static Vercel workspace into a configured institutional tenant experience only after its API, identity, and data boundaries exist.
+- Add institution-managed browser sign-in and tenant onboarding for the Vercel client after an institutional API deployment and identity integration are selected.
 
 ## Out of scope for the first release
 

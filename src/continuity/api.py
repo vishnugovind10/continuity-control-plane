@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import sqlite3
@@ -23,6 +24,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
 from pydantic import Field
+from starlette.middleware.cors import CORSMiddleware
 
 from continuity.adapters import (
     HttpJsonExecutionAdapter,
@@ -208,6 +210,34 @@ InstitutionalLedgerEntryProvider = Callable[
 
 class JwtKeyUnavailable(RuntimeError):
     """The configured identity provider's JWKS endpoint cannot be reached."""
+
+
+def _configured_browser_origins(raw_origins: str) -> list[str]:
+    origins: list[str] = []
+    for value in (origin.strip() for origin in raw_origins.split(",")):
+        if not value:
+            continue
+        parsed = urlparse(value)
+        local = parsed.hostname is not None and parsed.hostname.lower() == "localhost"
+        if parsed.hostname is not None:
+            try:
+                local = local or ipaddress.ip_address(parsed.hostname).is_loopback
+            except ValueError:
+                pass
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if (
+            parsed.scheme not in ({"https", "http"} if local else {"https"})
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or value.rstrip("/") != origin
+        ):
+            raise ValueError("browser origins must be exact HTTPS origins (localhost may use HTTP)")
+        origins.append(origin)
+    return list(dict.fromkeys(origins))
 
 
 @dataclass(frozen=True)
@@ -818,6 +848,18 @@ def create_app(
         lifespan=lifespan,
     )
     api.add_middleware(RequestBodyLimitMiddleware, max_request_bytes=max_request_bytes)
+    browser_origins = _configured_browser_origins(
+        os.environ.get("CONTINUITY_CORS_ORIGINS", "")
+    )
+    if browser_origins:
+        api.add_middleware(
+            CORSMiddleware,
+            allow_origins=browser_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+            max_age=600,
+        )
     api.state.api_service = (
         _create_service(
             credentials,

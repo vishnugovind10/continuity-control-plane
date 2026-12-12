@@ -60,6 +60,25 @@ The identity provider must issue tokens conforming to the
 [RFC 9068 JWT access-token profile](https://www.rfc-editor.org/rfc/rfc9068.html);
 ID tokens and generic signed JWTs are rejected.
 
+## Browser client access
+
+The Vercel workspace can connect to an institution-operated API for readiness
+and intent evaluation. Configure `CONTINUITY_CORS_ORIGINS` as a comma-separated
+list of exact HTTPS origins, for example
+`https://continuity-control-plane.vercel.app`. Plain HTTP is accepted only for
+localhost development. Do not use `*`; the API allows only `GET`, `POST`, and
+the corresponding preflight, with `Authorization` and `Content-Type` headers.
+Cookie credentials are disabled. Keep the bearer token scoped, short-lived, and
+in the browser page's memory; the public workspace does not persist it. The
+workspace checks `/ready` and calls `POST /v1/intents/evaluate`; it does not
+expose the execution endpoint. A user must provide an API token that already
+has the `evaluate` scope. The browser client does not implement an OIDC redirect
+or token acquisition flow.
+
+This enables browser access but does not create an API deployment. The API must
+still be deployed and reachable by the user's browser, with its own identity,
+snapshot, storage, and network controls.
+
 This verifies signed access tokens and enforces issuer, audience, expiry,
 scope, and tenant claims. Tenant database files remain a local application
 partition, and this is not a hardened multi-tenant production boundary. See the

@@ -41,7 +41,7 @@ The fixture gateway stores its claims, expiring pre-dispatch reservations, lifec
 
 ## Web workspace
 
-The Vercel-hosted React workspace provides an interactive view of the same synthetic scenario artifacts, lifecycle evidence, reference controls and downloadable evidence bundles. Its scenario selector opens saved fixture outputs; it does not execute new operations. The site has no production API, authentication, write path to financial systems or live provider adapters. The static files in `web/public/scenarios/` mirror `artifacts/` so the Vercel project can build from `web/` alone.
+The Vercel-hosted React workspace provides an interactive view of the same synthetic scenario artifacts, lifecycle evidence, reference controls and downloadable evidence bundles. Its **Live API** page can check readiness and submit an intent for evaluation against an institution-operated API configured with `CONTINUITY_CORS_ORIGINS`. It does not expose execution or other financial write actions. A bearer token stays in page memory and is sent only to the configured API origin; refresh clears it. The browser client does not provide an OIDC sign-in flow. The public site has no hosted production API or live provider adapters. The static files in `web/public/scenarios/` mirror `artifacts/` so the Vercel project can build from `web/` alone.
 
 An authenticated FastAPI reference host is also available as a local Docker
 Compose service. It binds to loopback, persists SQLite data in a named volume,

@@ -12,7 +12,7 @@ export type Scenario = {
   evidence_bundle: Record<string, any>;
 };
 
-export type View = "Overview" | "Operations" | "Evidence" | "Policies";
+export type View = "Overview" | "Operations" | "Evidence" | "Policies" | "Live API";
 
 export const names = [
   "institutional-asset-transfer",

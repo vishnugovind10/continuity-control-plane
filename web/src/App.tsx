@@ -9,6 +9,7 @@ import {
   visibleScenarios,
 } from "./logic";
 import type { Scenario, View } from "./logic";
+import ApiWorkspace from "./ApiWorkspace";
 function Icon({ name }: { name: string }) {
   const common = {
     width: 19,
@@ -27,6 +28,12 @@ function Icon({ name }: { name: string }) {
         <>
           <path d="m3 10 9-7 9 7" />
           <path d="M5 9v11h14V9M9 20v-7h6v7" />
+        </>
+      ) : name === "Live API" ? (
+        <>
+          <path d="M4 7h16M4 17h16M7 4v6M17 14v6" />
+          <circle cx="7" cy="13" r="2" />
+          <circle cx="17" cy="11" r="2" />
         </>
       ) : name === "Operations" ? (
         <>
@@ -174,7 +181,7 @@ function App() {
           <span>Continuity</span>
         </div>
         <nav aria-label="Primary navigation">
-          {(["Overview", "Operations", "Evidence", "Policies"] as View[]).map(
+          {(["Overview", "Operations", "Evidence", "Policies", "Live API"] as View[]).map(
             (v) => (
               <button
                 key={v}
@@ -220,7 +227,9 @@ function App() {
                     ? "Inspect each reference scenario across its assurance lifecycle."
                     : view === "Evidence"
                       ? "Explore signed fixture evidence and download bundles."
-                      : "Review the deterministic controls exercised by the reference scenarios."}
+                      : view === "Live API"
+                        ? "Connect to an institution managed API and evaluate an intent."
+                        : "Review the deterministic controls exercised by the reference scenarios."}
               </p>
             </div>
             {view === "Operations" && (
@@ -422,6 +431,7 @@ function App() {
               ))}
             </div>
           )}
+          {view === "Live API" && <ApiWorkspace />}
           <footer className="page-foot">
             <span>Continuity · Open financial operations control plane</span>
             <span>

@@ -430,6 +430,38 @@ def test_environment_api_routes_execution_to_tenant_scoped_adapters(
         assert tenant_b.gateway(IntentRequest(intent=intent)).adapter is adapters["tenant-b"]
 
 
+def test_api_cors_allows_only_configured_site_origins(monkeypatch) -> None:
+    monkeypatch.setenv("CONTINUITY_CORS_ORIGINS", "https://workspace.example")
+    with TestClient(create_app()) as client:
+        allowed = client.options(
+            "/v1/intents/evaluate",
+            headers={
+                "Origin": "https://workspace.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+        denied = client.options(
+            "/v1/intents/evaluate",
+            headers={
+                "Origin": "https://other.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == "https://workspace.example"
+    assert "authorization" in allowed.headers["access-control-allow-headers"].lower()
+    assert "access-control-allow-origin" not in denied.headers
+
+
+def test_api_cors_rejects_wildcard_and_insecure_remote_origins(monkeypatch) -> None:
+    for origin in ("*", "http://workspace.example", "https://workspace.example/path"):
+        monkeypatch.setenv("CONTINUITY_CORS_ORIGINS", origin)
+        with pytest.raises(ValueError, match="exact HTTPS origins"):
+            create_app()
+
+
 def test_api_rejects_oversized_bodies_before_authentication(tmp_path) -> None:
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
     app = create_app(
