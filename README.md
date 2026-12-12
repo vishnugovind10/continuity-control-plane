@@ -25,6 +25,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - A durable SQLite lifecycle event log with serialized transitions, provenance, replay-safe event IDs, a SHA-256 chain, and an offline verifier.
 - An online SQLite backup command that verifies the database and both lifecycle and reconciliation evidence chains before returning a snapshot digest.
 - A tenant-scoped audit checkpoint API and CLI archiver for independently retaining verified lifecycle and reconciliation chain heads.
+- Scope-protected Prometheus request metrics with bounded route labels, status counters, latency histograms and in-flight request counts.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
 - Adapter conformance behavior for stable idempotent replay, key reuse conflict and partial or mismatched receipts retained as unresolved evidence.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.

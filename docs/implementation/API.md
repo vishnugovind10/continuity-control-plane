@@ -143,6 +143,7 @@ receive explicit scopes, checked on every route:
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
 | `audit:anchor` | `GET /v1/audit/checkpoint` |
+| `operations:read` | `GET /metrics` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
 | `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history`, `GET /v1/crypto/inventory/{asset_id}/ownership-requests`, `GET /v1/crypto/inventory/{asset_id}/discovery-attestations` |
 | `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}`, `POST /v1/crypto/inventory/{asset_id}/migration-requests` |
@@ -167,6 +168,14 @@ institutional job should retain each checkpoint outside the API host and
 database, then supply those head hashes to `verify-state` during backup checks
 and restore drills. The endpoint exposes no lifecycle or reconciliation
 records, and does not itself store or sign an external anchor.
+
+`GET /metrics` requires `operations:read` and emits Prometheus text-format
+request counters, route-template latency histograms, status codes and the
+current in-flight request count. It labels requests only by HTTP method, route
+template and status; bearer tokens, tenant IDs, principal IDs, request bodies
+and resource identifiers are not recorded. Metrics are process-local and reset
+on restart, so scrape every API worker and use infrastructure monitoring for
+durable aggregation and alerting.
 
 Before evaluation or execution, the API binds each `intent_id` to the first
 canonical intent payload received. Retrying the same payload is allowed; reuse

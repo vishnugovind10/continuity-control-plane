@@ -23,11 +23,12 @@ Use separate identities and least-privilege scopes for each operator group:
 | --- | --- |
 | Vercel operator SPA | `evaluate` |
 | Audit checkpoint job | `audit:anchor` |
+| Prometheus scraper | `operations:read` |
 | Reconciliation service | `reconcile`, plus any required read scopes |
 | Recovery requester | `execution:resolve:request`, `settlement:record:request`, `recovery:read` |
 | Recovery reviewer | `recovery:review`, `recovery:read` |
 
-The SPA and audit-job client IDs must both be present in
+The SPA, audit-job and monitoring client IDs must all be present in
 `CONTINUITY_OIDC_ALLOWED_CLIENT_IDS`. The identity provider must issue RFC 9068
 RS256 `at+jwt` access tokens with `iss`, `aud`, `exp`, `iat`, `sub`, `client_id`,
 `jti`, the configured tenant claim and the scopes granted to that principal.

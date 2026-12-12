@@ -7,18 +7,21 @@ import ipaddress
 import json
 import os
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
+from time import perf_counter
 from typing import Literal
 from urllib.parse import urlparse
 
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
@@ -152,6 +155,123 @@ class RequestBodyLimitMiddleware:
         await send({"type": "http.response.body", "body": payload})
 
 
+class ApiRequestMetrics:
+    """Bounded-cardinality request counters and latency histogram."""
+
+    buckets = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._active = 0
+        self._requests: dict[tuple[str, str, int], int] = defaultdict(int)
+        self._histogram: dict[tuple[str, str], list[int]] = defaultdict(
+            lambda: [0] * len(self.buckets)
+        )
+        self._duration_sum: dict[tuple[str, str], float] = defaultdict(float)
+        self._duration_count: dict[tuple[str, str], int] = defaultdict(int)
+
+    def begin(self) -> None:
+        with self._lock:
+            self._active += 1
+
+    def finish(self, method: str, route: str, status_code: int, duration: float) -> None:
+        with self._lock:
+            self._active = max(0, self._active - 1)
+            self._requests[(method, route, status_code)] += 1
+            key = (method, route)
+            for index, boundary in enumerate(self.buckets):
+                if duration <= boundary:
+                    self._histogram[key][index] += 1
+            self._duration_sum[key] += duration
+            self._duration_count[key] += 1
+
+    @staticmethod
+    def _label(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+    def render(self) -> str:
+        with self._lock:
+            requests = sorted(self._requests.items())
+            histograms = sorted(self._histogram.items())
+            duration_sums = dict(self._duration_sum)
+            duration_counts = dict(self._duration_count)
+            active = self._active
+        output = [
+            "# HELP continuity_http_requests_total Total HTTP requests.",
+            "# TYPE continuity_http_requests_total counter",
+        ]
+        for (method, route, status_code), count in requests:
+            labels = (
+                f'method="{self._label(method)}",route="{self._label(route)}",'
+                f'status="{status_code}"'
+            )
+            output.append(f"continuity_http_requests_total{{{labels}}} {count}")
+        output.extend(
+            [
+                "# HELP continuity_http_request_duration_seconds HTTP request duration.",
+                "# TYPE continuity_http_request_duration_seconds histogram",
+            ]
+        )
+        for (method, route), counts in histograms:
+            labels = f'method="{self._label(method)}",route="{self._label(route)}"'
+            for index, boundary in enumerate(self.buckets):
+                output.append(
+                    f'continuity_http_request_duration_seconds_bucket{{{labels},le="{boundary}"}} '
+                    f"{counts[index]}"
+                )
+            output.append(
+                f'continuity_http_request_duration_seconds_bucket{{{labels},le="+Inf"}} '
+                f"{duration_counts[(method, route)]}"
+            )
+            output.append(
+                f"continuity_http_request_duration_seconds_sum{{{labels}}} "
+                f"{duration_sums[(method, route)]:.9f}"
+            )
+            output.append(
+                f"continuity_http_request_duration_seconds_count{{{labels}}} "
+                f"{duration_counts[(method, route)]}"
+            )
+        output.extend(
+            [
+                "# HELP continuity_http_requests_in_flight Current active HTTP requests.",
+                "# TYPE continuity_http_requests_in_flight gauge",
+                f"continuity_http_requests_in_flight {active}",
+                "",
+            ]
+        )
+        return "\n".join(output)
+
+
+class RequestMetricsMiddleware:
+    """Measure route templates only; never record request or identity data."""
+
+    def __init__(self, app, metrics: ApiRequestMetrics) -> None:
+        self.app = app
+        self.metrics = metrics
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = perf_counter()
+        status_code = 500
+        self.metrics.begin()
+
+        async def observe_response(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, observe_response)
+        finally:
+            route = scope.get("route")
+            route_template = getattr(route, "path", "unmatched")
+            method = scope.get("method", "UNKNOWN").upper()
+            self.metrics.finish(method, route_template, status_code, perf_counter() - started)
+
+
 API_SCOPES = frozenset(
     {
         "evaluate",
@@ -168,6 +288,7 @@ API_SCOPES = frozenset(
         "evidence:read",
         "evidence:verify",
         "audit:anchor",
+        "operations:read",
         "crypto:assess",
         "crypto:read",
         "crypto:write",
@@ -939,6 +1060,8 @@ def create_app(
             allow_headers=["Authorization", "Content-Type"],
             max_age=600,
         )
+    api.state.request_metrics = ApiRequestMetrics()
+    api.add_middleware(RequestMetricsMiddleware, metrics=api.state.request_metrics)
     api.state.api_service = (
         _create_service(
             credentials,
@@ -1057,6 +1180,15 @@ def create_app(
             if not isinstance(service.adapter, FixtureAdapter)
             else "fixture",
         }
+
+    @api.get("/metrics", include_in_schema=False)
+    def prometheus_metrics(
+        _service: ApiService = Depends(require_scope("operations:read")),
+    ) -> PlainTextResponse:
+        return PlainTextResponse(
+            api.state.request_metrics.render(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
 
     @api.get("/v1/scenarios")
     def list_scenarios(

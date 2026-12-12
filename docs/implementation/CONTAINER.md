@@ -93,6 +93,13 @@ and SQLite initialization. The container can configure the existing
 tenant-bound operational snapshot and ledger HTTP readers with these paired
 environment variables:
 
+Prometheus-compatible request metrics are available at `GET /metrics` only to
+principals with the `operations:read` scope. Scrape it over the institution's
+private monitoring network using a dedicated least-privilege credential; do
+not expose it anonymously. Metrics are process-local and contain bounded route
+labels only, so the monitoring platform must aggregate samples across workers
+and persist them across restarts.
+
 | Source | Endpoint | Service token |
 | --- | --- | --- |
 | Execution provider (single tenant) | `CONTINUITY_EXECUTION_ENDPOINT` | `CONTINUITY_EXECUTION_SERVICE_TOKEN` |

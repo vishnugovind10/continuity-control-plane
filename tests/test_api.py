@@ -64,6 +64,7 @@ FULL_SCOPES = frozenset(
         "evidence:read",
         "evidence:verify",
         "audit:anchor",
+        "operations:read",
         "crypto:assess",
         "crypto:read",
         "crypto:write",
@@ -704,6 +705,7 @@ def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
         assert client.get("/v1/decisions/missing").status_code == 401
         assert client.get("/v1/scenarios", headers=_authorization("x" * 40)).status_code == 401
         read_token = credentials["read-only"].token
+        assert client.get("/metrics", headers=_authorization(read_token)).status_code == 403
         checkpoint_response = client.get(
             "/v1/audit/checkpoint", headers=_authorization(read_token)
         )
@@ -722,6 +724,26 @@ def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
             headers=_authorization(credentials["read-only"].token),
         )
         assert response.status_code == 403
+
+
+def test_metrics_require_scope_and_use_route_templates_without_request_identity(tmp_path) -> None:
+    app, _ = _app(tmp_path)
+    secret_intent_id = "do-not-export-this-intent-id"
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert (
+            client.get(f"/v1/decisions/{secret_intent_id}", headers=_authorization()).status_code
+            == 404
+        )
+        response = client.get("/metrics", headers=_authorization())
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain; version=0.0.4")
+        assert 'route="/health"' in response.text
+        assert 'route="/v1/decisions/{intent_id}"' in response.text
+        assert secret_intent_id not in response.text
+        assert FULL_TOKEN not in response.text
+        assert "continuity_http_request_duration_seconds_bucket" in response.text
+        assert "continuity_http_requests_in_flight" in response.text
 
 
 def test_runnable_reference_host_uses_trusted_snapshot_and_fixture_adapter(tmp_path) -> None:

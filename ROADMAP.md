@@ -48,6 +48,8 @@ Implemented: `continuity anchor-checkpoint` polls that endpoint and appends chan
 
 Implemented: institution tenant onboarding guidance now walks through OIDC and scope provisioning, required source adapters, Vercel SPA connection, audit-job setup, and operational verification. A sanitized integrated environment template is validated in CI with Compose; its secret placeholders must be replaced from institution-managed configuration.
 
+Implemented: `/metrics` exports process-local Prometheus request counters, status codes, route-template latency histograms and in-flight requests behind the dedicated `operations:read` scope. Labels exclude tenant, principal, intent and request data; an external monitoring system must persist and aggregate samples across workers and restarts.
+
 Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
 
 ## Next implementation priorities
