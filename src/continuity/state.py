@@ -10,7 +10,15 @@ from pathlib import Path
 from threading import RLock
 
 from continuity.lifecycle import validate_transition
-from continuity.models import Decision, ExecutionRecord, Intent, Observation, StateEvent
+from continuity.models import (
+    CryptoInventoryRecord,
+    CryptoInventorySnapshot,
+    Decision,
+    ExecutionRecord,
+    Intent,
+    Observation,
+    StateEvent,
+)
 
 
 class LifecycleConflict(ValueError):
@@ -105,6 +113,92 @@ class LifecycleStore:
                 "CREATE INDEX IF NOT EXISTS observation_subject_time "
                 "ON observations(subject, observed_at)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_inventory_current ("
+                "asset_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_inventory_history ("
+                "sequence INTEGER PRIMARY KEY AUTOINCREMENT, asset_id TEXT NOT NULL, "
+                "revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL, "
+                "UNIQUE(asset_id, revision))"
+            )
+
+    @_serialized
+    def write_crypto_inventory(
+        self,
+        record: CryptoInventoryRecord,
+        *,
+        expected_revision: int | None,
+        recorded_at: datetime,
+        recorded_by: str,
+    ) -> tuple[CryptoInventorySnapshot, bool]:
+        """Append a versioned inventory snapshot using optimistic concurrency."""
+        if recorded_at.utcoffset() is None or not recorded_by.strip():
+            raise ValueError("inventory timestamp must be aware and actor is required")
+        encoded_record = record.model_dump_json()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                "SELECT revision,snapshot_json FROM crypto_inventory_current WHERE asset_id=?",
+                (record.asset_id,),
+            ).fetchone()
+            if current:
+                existing = CryptoInventorySnapshot.model_validate_json(current["snapshot_json"])
+                if existing.record.model_dump_json() == encoded_record:
+                    connection.execute("COMMIT")
+                    return existing, False
+                if expected_revision != int(current["revision"]):
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+                revision = int(current["revision"]) + 1
+            else:
+                if expected_revision is not None:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+                revision = 1
+            snapshot = CryptoInventorySnapshot(
+                record=record,
+                revision=revision,
+                recorded_at=recorded_at,
+                recorded_by=recorded_by,
+            )
+            snapshot_json = snapshot.model_dump_json()
+            connection.execute(
+                "INSERT INTO crypto_inventory_history(asset_id,revision,snapshot_json) "
+                "VALUES(?,?,?)",
+                (record.asset_id, revision, snapshot_json),
+            )
+            connection.execute(
+                "INSERT INTO crypto_inventory_current(asset_id,revision,snapshot_json) "
+                "VALUES(?,?,?) ON CONFLICT(asset_id) DO UPDATE SET "
+                "revision=excluded.revision,snapshot_json=excluded.snapshot_json",
+                (record.asset_id, revision, snapshot_json),
+            )
+            connection.execute("COMMIT")
+        return snapshot, True
+
+    @_serialized
+    def crypto_inventory_records(self) -> tuple[CryptoInventorySnapshot, ...]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT snapshot_json FROM crypto_inventory_current ORDER BY asset_id"
+            ).fetchall()
+        return tuple(
+            CryptoInventorySnapshot.model_validate_json(row["snapshot_json"]) for row in rows
+        )
+
+    @_serialized
+    def crypto_inventory_history(self, asset_id: str) -> tuple[CryptoInventorySnapshot, ...]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT snapshot_json FROM crypto_inventory_history "
+                "WHERE asset_id=? ORDER BY revision",
+                (asset_id,),
+            ).fetchall()
+        return tuple(
+            CryptoInventorySnapshot.model_validate_json(row["snapshot_json"]) for row in rows
+        )
 
     def _append_in_transaction(self, connection: sqlite3.Connection, event: StateEvent) -> int:
         if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
@@ -291,9 +385,11 @@ class LifecycleStore:
                 ).fetchone()
                 if not claim or claim["idempotency_key"] != idempotency_key:
                     raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
-                if not record or ExecutionRecord.model_validate_json(
-                    record["record_json"]
-                ).state.value != "EXECUTION_UNKNOWN":
+                if (
+                    not record
+                    or ExecutionRecord.model_validate_json(record["record_json"]).state.value
+                    != "EXECUTION_UNKNOWN"
+                ):
                     raise LifecycleConflict("EXECUTION_NOT_UNKNOWN")
                 sequence = self._append_in_transaction(connection, event)
                 if event.next_state == "FAILED":
@@ -445,9 +541,7 @@ class LifecycleStore:
         encoded = record.model_dump_json()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self._assert_claim_generation(
-                connection, record.intent_id, claim_generation
-            )
+            self._assert_claim_generation(connection, record.intent_id, claim_generation)
             claim = connection.execute(
                 "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
                 (record.intent_id,),
@@ -536,8 +630,7 @@ class LifecycleStore:
         with closing(self._connect()) as connection:
             if subjects is None:
                 rows = connection.execute(
-                    "SELECT observation_json FROM observations "
-                    "ORDER BY observed_at, observation_id"
+                    "SELECT observation_json FROM observations ORDER BY observed_at, observation_id"
                 ).fetchall()
             elif not subjects:
                 return ()

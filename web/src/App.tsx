@@ -404,7 +404,7 @@ function App() {
                 ],
                 [
                   "Crypto inventory records",
-                  "Operator-supplied algorithm, owner, provider, dependency and migration metadata; freshness and record gaps are assessed without claiming deployed PQC.",
+                  "Operator-supplied metadata has versioned history in the local API; the static Vercel workspace is read-only and does not claim deployed PQC.",
                 ],
                 [
                   "Idempotent reservation",

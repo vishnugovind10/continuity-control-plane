@@ -31,6 +31,7 @@ from continuity.models import (
     CryptoInventoryAssessment,
     CryptoInventoryAssessmentRequest,
     CryptoInventoryRecord,
+    CryptoInventorySnapshot,
     CustomerProfile,
     Decision,
     DecisionKind,
@@ -593,6 +594,7 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "mandate-signature.schema.json": SignatureEnvelope,
         "customer-profile.schema.json": CustomerProfile,
         "crypto-inventory-record.schema.json": CryptoInventoryRecord,
+        "crypto-inventory-snapshot.schema.json": CryptoInventorySnapshot,
         "crypto-inventory-assessment-request.schema.json": CryptoInventoryAssessmentRequest,
         "crypto-inventory-assessment.schema.json": CryptoInventoryAssessment,
     }

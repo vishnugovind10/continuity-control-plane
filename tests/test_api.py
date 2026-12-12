@@ -17,6 +17,8 @@ FULL_SCOPES = frozenset(
         "evidence:read",
         "evidence:verify",
         "crypto:assess",
+        "crypto:read",
+        "crypto:write",
     }
 )
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
@@ -244,4 +246,107 @@ def test_crypto_inventory_assessment_is_scoped_and_reports_completeness_only(tmp
         assert "DEPENDENCY_NOT_IN_INVENTORY" in body["reason_codes"]
         assert "MIGRATION_TARGET_OVERDUE" in body["reason_codes"]
         assert "does not validate algorithms" in body["note"]
+
+
+def test_crypto_inventory_is_versioned_attributed_and_persistent(tmp_path) -> None:
+    app, _ = _app(tmp_path)
+    record = {
+        "asset_id": "persistent-key-service",
+        "component": "key service",
+        "owner": "platform-security",
+        "environment": "production",
+        "purpose": "manage signing key references",
+        "algorithm_identifier": "example-signature-algorithm",
+        "primitive": "digital-signature",
+        "key_reference": "sha256:opaque-test-reference",
+        "provider": "institution-managed",
+        "dependencies": [],
+        "migration_state": "PLANNED",
+        "discovered_at": NOW.isoformat(),
+        "last_verified_at": NOW.isoformat(),
+        "target_algorithm": "institution-defined-target-profile",
+        "target_date": "2027-06-30T00:00:00Z",
+        "evidence_refs": ["inventory-review-1"],
+    }
+    with TestClient(app) as client:
+        created = client.put(
+            "/v1/crypto/inventory/persistent-key-service",
+            json={"record": record},
+            headers=_authorization(),
+        )
+        assert created.status_code == 200
+        assert created.json()["snapshot"]["revision"] == 1
+        assert created.json()["snapshot"]["recorded_by"] == "local-operator"
+        replay = client.put(
+            "/v1/crypto/inventory/persistent-key-service",
+            json={"record": record},
+            headers=_authorization(),
+        )
+        assert replay.json()["accepted"] is False
+
+        updated_record = {**record, "migration_state": "IN_PROGRESS"}
+        updated = client.put(
+            "/v1/crypto/inventory/persistent-key-service",
+            json={"record": updated_record, "expected_revision": 1},
+            headers=_authorization(),
+        )
+        assert updated.json()["snapshot"]["revision"] == 2
+        conflict = client.put(
+            "/v1/crypto/inventory/persistent-key-service",
+            json={"record": {**updated_record, "owner": "other"}, "expected_revision": 1},
+            headers=_authorization(),
+        )
+        assert conflict.status_code == 409
+
+        current = client.get("/v1/crypto/inventory", headers=_authorization())
+        assert current.json()["records"][0]["revision"] == 2
+        history = client.get(
+            "/v1/crypto/inventory/persistent-key-service/history", headers=_authorization()
+        )
+        assert [entry["revision"] for entry in history.json()["history"]] == [1, 2]
+        assessed = client.post(
+            "/v1/crypto/inventory/assess",
+            json={"max_verification_age_days": 90},
+            headers=_authorization(),
+        )
+        assert assessed.status_code == 200
+        assert assessed.json()["status"] == "COMPLETE"
+
+    reopened, _ = _app(tmp_path)
+    with TestClient(reopened) as client:
+        saved = client.get("/v1/crypto/inventory", headers=_authorization())
+        assert saved.json()["records"][0]["revision"] == 2
+
+
+def test_crypto_inventory_read_and_write_scopes_are_separate(tmp_path) -> None:
+    read_credential = {
+        "reader": ApiCredential(
+            "inventory-read-token-with-more-than-32-characters", frozenset({"crypto:read"})
+        )
+    }
+    app, _ = _app(tmp_path, credentials=read_credential)
+    with TestClient(app) as client:
+        assert client.get(
+            "/v1/crypto/inventory", headers=_authorization(read_credential["reader"].token)
+        ).status_code == 200
+        response = client.put(
+            "/v1/crypto/inventory/asset",
+            json={
+                "record": {
+                    "asset_id": "asset",
+                    "component": "test component",
+                    "owner": "test owner",
+                    "environment": "test",
+                    "purpose": "test record",
+                    "algorithm_identifier": "test-algorithm",
+                    "primitive": "signature",
+                    "provider": "test provider",
+                    "discovered_at": NOW.isoformat(),
+                    "last_verified_at": NOW.isoformat(),
+                    "evidence_refs": ["test-ref"],
+                }
+            },
+            headers=_authorization(read_credential["reader"].token),
+        )
+        assert response.status_code == 403
 

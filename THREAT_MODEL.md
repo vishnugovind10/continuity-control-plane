@@ -15,6 +15,7 @@ This lightweight STRIDE-oriented model covers the local reference engine and its
 | Stale/forged observation | Old provider response appears current | Freshness field and explicit stale result | No clock authority or multi-source quorum |
 | Conflicting sources | Two infrastructure providers disagree | Status can remain unresolved | Conflict resolution policy is future work |
 | Crypto downgrade | Hybrid capability claim falls back to classical | Fixture policy reason code | No live protocol negotiation inspection |
+| Crypto inventory poisoning | An operator records false algorithm, dependency or migration metadata | Versioned record history; caller credential ID retained as a local actor label | Static bearer tokens do not establish a verified person or service; SQLite history is editable by a database administrator; no discovery source is authenticated |
 | Ledger divergence | Chain and institution record different outcome | Separate finality and settlement fields | No real ledger connector |
 | Clock failure | Wrong local time changes mandate validity | Explicit UTC in fixtures | Clock synchronization and bounded skew policy are future work |
 | Supply chain | Malicious package or workflow change | Small pinned-range dependency set; CI | No reproducible build attestation or full SBOM policy yet |

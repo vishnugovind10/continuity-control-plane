@@ -5,7 +5,7 @@ trusted development machine after configuring bearer credentials and the
 trusted mandate signer key:
 
 ```powershell
-$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess"]}}'
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write"]}}'
 $env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
 $env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
 uvicorn continuity.api:app --host 127.0.0.1 --port 8000
@@ -30,6 +30,8 @@ receive explicit scopes, checked on every route:
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
+| `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history` |
+| `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}` |
 
 Missing or invalid credentials return `401`; a credential without the route's
 scope returns `403`; an idempotency or observation ID conflict returns `409`.
@@ -45,10 +47,16 @@ stored observations for the intent resource and domain. Evidence retrieval is
 limited to the checked-in synthetic scenarios; the API does not persist
 arbitrary evidence bundles created by reconciliation requests.
 
-The crypto inventory route assesses records supplied in that request. It checks
-record freshness, evidence references, migration target dates and dependency
-references. Inventory data is not persisted. It does not discover deployed
-cryptography, validate algorithm strength or prove that a migration is active.
+The crypto inventory endpoints persist versioned snapshots and expose their
+application-level history. Updates require the current `expected_revision`;
+exact retries are idempotent and stale revisions return `409`. Each write records
+the configured API credential ID as its local actor. This is attribution to a
+static token label, not verified human or service identity. The assessment route
+uses persisted records when `records` is omitted or empty. It checks record
+freshness, evidence references, migration target dates and dependency
+references. It does not discover deployed cryptography, validate algorithm
+strength or prove that a migration is active. SQLite history is not tamper-proof
+against an administrator with direct database access.
 
 This is development authentication, not institutional identity. Bearer tokens
 are static, have no expiry or automatic rotation, and are held in process

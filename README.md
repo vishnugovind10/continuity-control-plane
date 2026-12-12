@@ -110,8 +110,9 @@ Example: `settlement-divergence` reports pre-execution `decision: GO`, but final
 The repository includes an authenticated, scope-checked FastAPI reference API.
 Its execution route is wired only to the fixture adapter. Configure a bearer
 token and trusted mandate public key before starting it; see [API setup and
-boundaries](docs/implementation/API.md). The API is for local integration
-development and is not deployed by the static Vercel workspace.
+boundaries](docs/implementation/API.md). The local API supports optimistic,
+versioned cryptographic inventory writes and history in SQLite. It is for local
+integration development and is not deployed by the static Vercel workspace.
 
 ## Scenarios
 

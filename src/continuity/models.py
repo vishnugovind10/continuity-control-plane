@@ -196,8 +196,20 @@ class CryptoInventoryRecord(StrictModel):
         return self
 
 
+class CryptoInventorySnapshot(StrictModel):
+    record: CryptoInventoryRecord
+    revision: int = Field(ge=1)
+    recorded_at: datetime
+    recorded_by: str = Field(min_length=1)
+
+
+class CryptoInventoryWriteRequest(StrictModel):
+    record: CryptoInventoryRecord
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
 class CryptoInventoryAssessmentRequest(StrictModel):
-    records: tuple[CryptoInventoryRecord, ...]
+    records: tuple[CryptoInventoryRecord, ...] = ()
     max_verification_age_days: int = Field(default=90, ge=1, le=3650)
 
 

@@ -20,6 +20,7 @@ from continuity.engine import assess_crypto_inventory, reconcile_ledger, verify_
 from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnapshot
 from continuity.models import (
     CryptoInventoryAssessmentRequest,
+    CryptoInventoryWriteRequest,
     Decision,
     EvidenceBundle,
     ExecutionReceipt,
@@ -45,6 +46,8 @@ API_SCOPES = frozenset(
         "evidence:read",
         "evidence:verify",
         "crypto:assess",
+        "crypto:read",
+        "crypto:write",
     }
 )
 
@@ -53,6 +56,12 @@ API_SCOPES = frozenset(
 class ApiCredential:
     token: str
     scopes: frozenset[str]
+
+
+@dataclass(frozen=True)
+class ApiPrincipal:
+    service: ApiService
+    credential_id: str
 
 
 class IntentRequest(StrictModel):
@@ -262,6 +271,23 @@ def create_app(
 
         return authorize
 
+    def require_principal(scope: str):
+        authorize = require_scope(scope)
+
+        async def authorize_principal(
+            request: Request,
+            authorization: HTTPAuthorizationCredentials | None = Depends(bearer),
+        ) -> ApiPrincipal:
+            service = await authorize(request, authorization)
+            if authorization is None:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+            for credential_id, configured in service.credentials.items():
+                if hmac.compare_digest(authorization.credentials, configured.token):
+                    return ApiPrincipal(service=service, credential_id=credential_id)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+
+        return authorize_principal
+
     @api.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "mode": "fixture-reference"}
@@ -387,7 +413,51 @@ def create_app(
         payload: CryptoInventoryAssessmentRequest,
         service: ApiService = Depends(require_scope("crypto:assess")),
     ):
-        return assess_crypto_inventory(payload, now=service.clock())
+        records = payload.records or tuple(
+            snapshot.record for snapshot in service.store.crypto_inventory_records()
+        )
+        return assess_crypto_inventory(
+            payload.model_copy(update={"records": records}), now=service.clock()
+        )
+
+    @api.get("/v1/crypto/inventory")
+    def list_crypto_inventory(
+        principal: ApiPrincipal = Depends(require_principal("crypto:read")),
+    ) -> dict[str, object]:
+        snapshots = principal.service.store.crypto_inventory_records()
+        return {"records": [snapshot.model_dump(mode="json") for snapshot in snapshots]}
+
+    @api.put("/v1/crypto/inventory/{asset_id}")
+    def write_crypto_inventory(
+        asset_id: str,
+        payload: CryptoInventoryWriteRequest,
+        principal: ApiPrincipal = Depends(require_principal("crypto:write")),
+    ) -> dict[str, object]:
+        if asset_id != payload.record.asset_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="path asset_id must match record asset_id",
+            )
+        try:
+            snapshot, accepted = principal.service.store.write_crypto_inventory(
+                payload.record,
+                expected_revision=payload.expected_revision,
+                recorded_at=principal.service.clock(),
+                recorded_by=principal.credential_id,
+            )
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"snapshot": snapshot.model_dump(mode="json"), "accepted": accepted}
+
+    @api.get("/v1/crypto/inventory/{asset_id}/history")
+    def inspect_crypto_inventory_history(
+        asset_id: str,
+        principal: ApiPrincipal = Depends(require_principal("crypto:read")),
+    ) -> dict[str, object]:
+        snapshots = principal.service.store.crypto_inventory_history(asset_id)
+        if not snapshots:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="asset not found")
+        return {"asset_id": asset_id, "history": [s.model_dump(mode="json") for s in snapshots]}
 
     return api
 
