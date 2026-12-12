@@ -112,9 +112,36 @@ must exist inside the container, be readable by UID 10001, and contain no more
 than 1 MiB of UTF-8 text. A trailing line break is removed; other content is
 preserved. Setting both the inline value and its file path fails closed. Values
 are loaded when the API service initializes; restart the API after rotating a
-mounted file. Compose passes the `_FILE` paths through but does not create or
-mount institution secret files; configure those mounts through the institution's
-secret manager or a deployment-specific Compose override.
+mounted file. The integrated profile has a Compose override at
+[`examples/deployments/compose.secret-files.override.yaml`](../../examples/deployments/compose.secret-files.override.yaml).
+Set `CONTINUITY_SECRETS_DIR` to a protected host directory containing the six
+files named in that override:
+
+| File | Contents |
+| --- | --- |
+| `trusted_mandate_public_key` | 64-character hex Ed25519 public key |
+| `snapshot_service_token` | Snapshot source bearer credential |
+| `execution_tenants.json` | Tenant-to-endpoint and provider credential JSON map |
+| `ledger_service_token` | Ledger source bearer credential |
+| `recovery_evidence_service_token` | Recovery evidence source bearer credential |
+| `recovery_evidence_keys.json` | Tenant-scoped trusted Ed25519 source key map |
+
+Then run from the repository root:
+
+```powershell
+$env:CONTINUITY_SECRETS_DIR = "C:/institution-secrets/continuity"
+docker compose --env-file examples/deployments/integrated.env.example `
+  -f compose.yaml `
+  -f examples/deployments/compose.secret-files.override.yaml config --quiet
+docker compose --env-file examples/deployments/integrated.env.example `
+  -f compose.yaml `
+  -f examples/deployments/compose.secret-files.override.yaml up --build -d
+```
+
+The host directory must remain outside source control, and each mounted file
+must be readable by UID 10001. Compose file-backed secrets are read-only mounts;
+protect the host files and directory with the institution's filesystem ACLs.
+For production, connect the mounts to an institution-managed secret system.
 
 Prometheus-compatible request metrics are available at `GET /metrics` only to
 principals with the `operations:read` scope. Scrape it over the institution's

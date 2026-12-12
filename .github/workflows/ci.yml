@@ -14,6 +14,21 @@ jobs:
         run: docker compose --env-file .env.example config --quiet
       - name: Validate integrated tenant template
         run: docker compose --env-file examples/deployments/integrated.env.example config --quiet
+      - name: Validate integrated secret-file Compose override
+        run: |
+          secret_dir="$RUNNER_TEMP/continuity-secret-files"
+          mkdir -p "$secret_dir"
+          touch "$secret_dir/trusted_mandate_public_key" \
+            "$secret_dir/snapshot_service_token" \
+            "$secret_dir/execution_tenants.json" \
+            "$secret_dir/ledger_service_token" \
+            "$secret_dir/recovery_evidence_service_token" \
+            "$secret_dir/recovery_evidence_keys.json"
+          CONTINUITY_SECRETS_DIR="$secret_dir" docker compose \
+            --env-file examples/deployments/integrated.env.example \
+            -f compose.yaml \
+            -f examples/deployments/compose.secret-files.override.yaml \
+            config --quiet
       - name: Build API reference image
         run: docker build --tag continuity-control-plane:ci .
       - uses: actions/setup-python@v7

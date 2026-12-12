@@ -16,7 +16,9 @@ execution mapping, recovery keys and audit archive.
 For Compose deployments, sensitive settings can instead use the documented
 `*_FILE` alternatives with read-only secret mounts; the file paths must exist
 inside the container and be readable by its UID 10001. See the [container
-guide](CONTAINER.md) for supported names and rotation behavior.
+guide](CONTAINER.md) for supported names and rotation behavior. The example
+integrated-profile mounts are in
+[`compose.secret-files.override.yaml`](../../examples/deployments/compose.secret-files.override.yaml).
 Set `CONTINUITY_MAX_CONCURRENT_REQUESTS` to a value measured under expected
 load; its default of 100 applies per API process and does not coordinate
 capacity across workers.
