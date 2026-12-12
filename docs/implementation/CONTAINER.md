@@ -47,8 +47,8 @@ docker compose exec api continuity backup-state --database /data/continuity-api.
 For a non-default tenant, add `--tenant-id <provisioned-tenant-id>`; repeat for
 each tenant database. Copy verified backups and reported chain heads to the
 institution's independently managed backup and anchoring systems. Restores
-must be rehearsed by the institution; this command only creates and verifies a
-snapshot.
+must be rehearsed by the institution. Before promotion, verify a snapshot
+read-only with `continuity verify-state --database <backup-path> --expected-lifecycle-head-hash <anchored-hash> --expected-reconciliation-head-hash <anchored-hash>`.
 
 ## Container controls
 

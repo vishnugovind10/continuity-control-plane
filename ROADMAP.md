@@ -40,6 +40,8 @@ Implemented: the API has an opt-in `integrated` deployment profile. It fails rea
 
 Implemented: `continuity backup-state` creates a consistent SQLite snapshot, verifies database integrity and both evidence hash chains, and reports the backup digest and chain heads. Tenant database path resolution is shared with the API. Restore automation, replication, and externally managed backup retention remain future work.
 
+Implemented: `continuity verify-state` checks a backup or restored SQLite file read-only, recomputes both chains, and optionally compares their heads with independently anchored hashes. It does not migrate the file or execute restore/promotion steps.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

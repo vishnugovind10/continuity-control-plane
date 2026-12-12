@@ -1074,6 +1074,39 @@ def test_sqlite_backup_is_consistent_and_preserves_lifecycle_chain(tmp_path: Pat
     assert backup.verify_reconciliation_integrity(report["reconciliation_head_hash"])
     assert backup.events("intent-backup") == (event,)
     backup.close()
+    verified = CliRunner().invoke(
+        app,
+        [
+            "verify-state",
+            "--database",
+            str(backup_path),
+            "--expected-lifecycle-head-hash",
+            str(report["lifecycle_head_hash"]),
+            "--expected-reconciliation-head-hash",
+            str(report["reconciliation_head_hash"]),
+        ],
+    )
+    assert verified.exit_code == 0, verified.output
+    assert '"valid": true' in verified.stdout
+    wrong_anchor = CliRunner().invoke(
+        app,
+        [
+            "verify-state",
+            "--database",
+            str(backup_path),
+            "--expected-lifecycle-head-hash",
+            "f" * 64,
+        ],
+    )
+    assert wrong_anchor.exit_code == 1
+    with sqlite3.connect(backup_path) as connection:
+        connection.execute(
+            "UPDATE lifecycle_events SET event_json=? WHERE event_id=?",
+            (event.model_copy(update={"source": "tampered"}).model_dump_json(), event.event_id),
+        )
+    tampered = CliRunner().invoke(app, ["verify-state", "--database", str(backup_path)])
+    assert tampered.exit_code == 1
+    assert '"lifecycle_chain_valid": false' in tampered.stdout
 
 
 def test_lifecycle_hash_chain_migrates_existing_event_table(tmp_path: Path) -> None:

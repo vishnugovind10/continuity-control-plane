@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -365,6 +366,76 @@ def backup_state(
         typer.echo(json.dumps({"valid": False, "reason": "BACKUP_FAILED", "detail": str(error)}))
         raise typer.Exit(1) from error
     typer.echo(json.dumps({"valid": True, **result}, sort_keys=True))
+
+
+@app.command("verify-state")
+def verify_state(
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+    tenant_id: str | None = typer.Option(None, "--tenant-id"),
+    expected_lifecycle_head_hash: str | None = typer.Option(
+        None, "--expected-lifecycle-head-hash"
+    ),
+    expected_reconciliation_head_hash: str | None = typer.Option(
+        None, "--expected-reconciliation-head-hash"
+    ),
+) -> None:
+    """Verify a SQLite snapshot read-only without migrating or modifying it."""
+    source = Path(tenant_database_path(database, tenant_id)) if tenant_id else database
+    if not source.is_file():
+        typer.echo(json.dumps({"valid": False, "reason": "DATABASE_NOT_FOUND"}))
+        raise typer.Exit(1)
+    expected_hashes = (
+        expected_lifecycle_head_hash,
+        expected_reconciliation_head_hash,
+    )
+    if any(
+        value is not None and not re.fullmatch(r"[0-9a-f]{64}", value)
+        for value in expected_hashes
+    ):
+        raise typer.BadParameter("expected head hashes must be 64 lowercase hexadecimal characters")
+    try:
+        database_uri = f"{source.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(database_uri, uri=True)) as connection:
+            connection.row_factory = sqlite3.Row
+            integrity = [row[0] for row in connection.execute("PRAGMA integrity_check")]
+            lifecycle_valid = LifecycleStore._verify_event_hashes(connection)
+            reconciliation_valid = LifecycleStore._verify_reconciliation_hashes(connection)
+            lifecycle_row = connection.execute(
+                "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            reconciliation_row = connection.execute(
+                "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+    except sqlite3.Error as error:
+        typer.echo(json.dumps({"valid": False, "reason": "DATABASE_READ_FAILED"}))
+        raise typer.Exit(1) from error
+    lifecycle_head = lifecycle_row[0] if lifecycle_row else "0" * 64
+    reconciliation_head = reconciliation_row[0] if reconciliation_row else "0" * 64
+    valid = (
+        integrity == ["ok"]
+        and lifecycle_valid
+        and reconciliation_valid
+        and (expected_lifecycle_head_hash is None or lifecycle_head == expected_lifecycle_head_hash)
+        and (
+            expected_reconciliation_head_hash is None
+            or reconciliation_head == expected_reconciliation_head_hash
+        )
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "valid": valid,
+                "integrity_check": integrity,
+                "lifecycle_chain_valid": lifecycle_valid,
+                "reconciliation_chain_valid": reconciliation_valid,
+                "lifecycle_head_hash": lifecycle_head,
+                "reconciliation_head_hash": reconciliation_head,
+            },
+            sort_keys=True,
+        )
+    )
+    if not valid:
+        raise typer.Exit(1)
 
 
 @app.command("resolve-unknown")
