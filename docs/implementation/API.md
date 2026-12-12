@@ -131,18 +131,17 @@ Reviewers use both `crypto:read` to inspect the asset request history and
 `crypto:approve` to record the decision. Configure these as separate credential
 IDs and tokens as shown above.
 
-This is development authentication, not institutional identity. Bearer tokens
-are static, have no expiry or automatic rotation, and are held in process
-configuration. The API has no rate limiting, verified audit identity, OIDC/JWT
-issuer validation, key rotation service or network policy. Tenant files are a local application
-partition, not a hardened security boundary between hostile workloads or
-administrators with access to the process and database directory. The API
-does not load real provider adapters. Do not expose it as a production
-financial execution service. A production deployment must supply an
-institution-controlled authorization and snapshot service, managed secrets,
-transport security, request limits, verified audit identity, hardened tenant
-isolation and approved operational controls. No CORS origins are enabled by
-this app.
+Static-token authentication is for local development. OIDC JWT verification is
+available, but the API still does not provide identity lifecycle management,
+token issuance or managed key rotation. There is no rate limiting, request-size
+policy, production audit sink, network policy or real provider adapter. Tenant
+files are local application partitions, not a hardened security boundary
+between hostile workloads or administrators with access to the process and
+database directory. The API is not a production financial execution service.
+A production deployment must supply institution-controlled authorization,
+managed secrets, transport security, request limits, verified audit identity,
+hardened tenant isolation and approved operational controls. No CORS origins
+are enabled by this app.
 
 
 ## Accountable inventory ownership

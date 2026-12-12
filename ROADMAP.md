@@ -18,6 +18,8 @@ Implemented: revision-bound inventory ownership handoffs. The recorded current o
 
 Implemented: signed cryptographic inventory discovery report ingestion. Ed25519 signatures are checked against explicitly configured source keys; stale, untrusted, or modified reports are rejected, and accepted signed envelopes are retained with their inventory revision. An offline CLI independently checks a retrieved report's schema and signature. No discovery scanner or provider connector is included, and source signatures do not prove source truth. See `docs/implementation/API.md`. Next: institution-grade identity, deployment integration and externally operated scanner adapters.
 
+Implemented: optional OIDC JWKS authentication using the RFC 9068 `at+jwt` access-token profile. The API pins issuer, audience and RS256, requires the profile's `iat`, `jti` and `client_id` claims plus a configured tenant claim, and rejects ID tokens and generic JWTs. Static tokens remain for local development only. The JWT boundary is covered by signature, claim, scope, tenant isolation and JWKS outage tests. This does not provide institutional identity lifecycle, production tenant isolation or an API deployment; the Vercel site remains a static synthetic workspace.
+
 ## Out of scope for the first release
 
 Live custody, chain, payment or Canton integrations; production key custody; distributed consensus; cross-institution settlement; regulatory certification; and customer-specific policy packs.
