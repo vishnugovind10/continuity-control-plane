@@ -116,6 +116,7 @@ class Observation(StrictModel):
 class StateEvent(StrictModel):
     event_id: str
     intent_id: str
+    correlation_id: str | None = None
     previous_state: str
     next_state: str
     occurred_at: datetime

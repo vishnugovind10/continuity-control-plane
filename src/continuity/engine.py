@@ -11,6 +11,7 @@ from decimal import Decimal
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from continuity.lifecycle import validate_transition as validate_transition
 from continuity.models import (
     Decision,
     DecisionKind,
@@ -33,33 +34,6 @@ def canonical_json(value: object) -> bytes:
 
 def intent_digest(intent: Intent) -> str:
     return hashlib.sha256(canonical_json(intent)).hexdigest()
-
-
-VALID_TRANSITIONS: dict[str, frozenset[str]] = {
-    "CREATED": frozenset({"VALIDATED", "REJECTED", "EXPIRED"}),
-    "VALIDATED": frozenset({"AUTHORIZED", "REJECTED", "EXPIRED"}),
-    "AUTHORIZED": frozenset({"RESERVED", "REJECTED", "EXPIRED"}),
-    "RESERVED": frozenset({"SUBMITTED", "FAILED", "EXPIRED"}),
-    "SUBMITTED": frozenset({"EXECUTION_UNKNOWN", "EXECUTED", "FAILED"}),
-    "EXECUTION_UNKNOWN": frozenset({"EXECUTED", "FAILED", "COMPENSATION_REQUIRED"}),
-    "EXECUTED": frozenset({"CONFIRMED", "SETTLEMENT_PENDING", "FAILED"}),
-    "CONFIRMED": frozenset({"FINALIZED", "SETTLEMENT_PENDING"}),
-    "FINALIZED": frozenset({"SETTLEMENT_PENDING", "RECONCILIATION_PENDING"}),
-    "SETTLEMENT_PENDING": frozenset({"SETTLED", "COMPENSATION_REQUIRED"}),
-    "SETTLED": frozenset({"RECONCILIATION_PENDING"}),
-    "RECONCILIATION_PENDING": frozenset({"RECONCILED", "COMPENSATION_REQUIRED"}),
-    "RECONCILED": frozenset(),
-    "REJECTED": frozenset(),
-    "EXPIRED": frozenset(),
-    "FAILED": frozenset({"COMPENSATION_REQUIRED"}),
-    "COMPENSATION_REQUIRED": frozenset(),
-}
-
-
-def validate_transition(previous_state: str, next_state: str) -> None:
-    """Raise ValueError for unknown or invalid lifecycle transitions."""
-    if next_state not in VALID_TRANSITIONS.get(previous_state, frozenset()):
-        raise ValueError(f"invalid lifecycle transition: {previous_state} -> {next_state}")
 
 
 def retry_allowed(execution_status: str) -> bool:

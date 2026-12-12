@@ -14,6 +14,18 @@
       "title": "Intent Id",
       "type": "string"
     },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Correlation Id"
+    },
     "previous_state": {
       "title": "Previous State",
       "type": "string"

@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +34,7 @@ from continuity.models import (
     StateEvent,
 )
 from continuity.scenarios import NOW, SCENARIOS, _base, run_scenario
+from continuity.state import LifecycleConflict, LifecycleStore
 
 
 def test_all_scenarios_are_reproducible_and_evidence_verifies() -> None:
@@ -256,6 +258,115 @@ def test_lifecycle_rejects_skipping_authorization() -> None:
         pass
     else:
         raise AssertionError("invalid transition accepted")
+
+
+def test_lifecycle_store_is_durable_ordered_and_replay_safe(tmp_path: Path) -> None:
+    path = tmp_path / "lifecycle.sqlite3"
+    store = LifecycleStore(path)
+    validated = StateEvent(
+        event_id="event-1",
+        intent_id="intent-1",
+        correlation_id="corr-1",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    authorized = StateEvent(
+        event_id="event-2",
+        intent_id="intent-1",
+        correlation_id="corr-1",
+        previous_state="VALIDATED",
+        next_state="AUTHORIZED",
+        occurred_at=NOW - timedelta(seconds=10),
+        source="test-engine",
+    )
+    assert store.append(validated) == 1
+    assert store.append(validated) == 1
+    assert store.append(authorized) == 2
+    store.close()
+
+    reopened = LifecycleStore(path)
+    assert reopened.events("intent-1") == (validated, authorized)
+
+
+def test_lifecycle_store_rejects_conflicting_duplicates_and_transitions() -> None:
+    store = LifecycleStore()
+    first = StateEvent(
+        event_id="event-1",
+        intent_id="intent-1",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    store.append(first)
+    altered = first.model_copy(update={"next_state": "REJECTED"})
+    try:
+        store.append(altered)
+    except LifecycleConflict as error:
+        assert str(error) == "EVENT_ID_CONFLICT"
+    else:
+        raise AssertionError("conflicting duplicate event was accepted")
+
+    skipped = StateEvent(
+        event_id="event-2",
+        intent_id="intent-1",
+        previous_state="VALIDATED",
+        next_state="SUBMITTED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    try:
+        store.append(skipped)
+    except LifecycleConflict as error:
+        assert "invalid lifecycle transition" in str(error)
+    else:
+        raise AssertionError("invalid lifecycle transition was accepted")
+
+
+def test_lifecycle_store_serializes_competing_transitions(tmp_path: Path) -> None:
+    store = LifecycleStore(tmp_path / "concurrent.sqlite3")
+    store.append(
+        StateEvent(
+            event_id="event-1",
+            intent_id="intent-1",
+            previous_state="CREATED",
+            next_state="VALIDATED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+    )
+    options = (
+        StateEvent(
+            event_id="event-reserved",
+            intent_id="intent-1",
+            previous_state="VALIDATED",
+            next_state="AUTHORIZED",
+            occurred_at=NOW,
+            source="authorization-service",
+        ),
+        StateEvent(
+            event_id="event-rejected",
+            intent_id="intent-1",
+            previous_state="VALIDATED",
+            next_state="REJECTED",
+            occurred_at=NOW,
+            source="risk-service",
+        ),
+    )
+
+    def append(event: StateEvent) -> str:
+        try:
+            store.append(event)
+            return "accepted"
+        except LifecycleConflict:
+            return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(append, options))
+    assert sorted(results) == ["accepted", "conflict"]
+    assert len(store.events("intent-1")) == 2
 
 
 def test_hypothesis_transaction_limit_invariant() -> None:
