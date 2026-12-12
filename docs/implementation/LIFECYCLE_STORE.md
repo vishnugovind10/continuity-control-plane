@@ -20,4 +20,15 @@ sequence = store.append(StateEvent(
 ))
 ```
 
+An operation left at `EXECUTION_UNKNOWN` can be resolved with
+`resolve_unknown_execution()` after an independent source establishes `EXECUTED`
+or `FAILED`. This appends a lifecycle event against the existing idempotency
+claim and never invokes the execution adapter. A verified failure releases its
+reservation; a verified execution keeps it held. Settlement release uses
+`settle_and_release_reservation()` and accepts only
+`SETTLEMENT_PENDING -> SETTLED`; the settlement event and reservation deletion
+are one transaction. Callers must verify source authority and provenance before
+submitting either event. The store records that assertion; it does not verify an
+external observer or ledger itself.
+
 This is an append-only interface over one SQLite database. It does not provide tamper-proof storage, multi-region replication, cross-institution reservations, institution-wide consistency, event signatures, or source-truth verification. Back up and protect the database according to the deployment's security controls; use independently signed evidence bundles for the existing integrity-verification path.

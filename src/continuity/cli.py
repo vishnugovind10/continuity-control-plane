@@ -8,8 +8,9 @@ from pathlib import Path
 import typer
 
 from continuity.engine import verify_evidence
-from continuity.models import CustomerProfile, EvidenceBundle, Intent
+from continuity.models import CustomerProfile, EvidenceBundle, Intent, StateEvent
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
+from continuity.state import LifecycleStore
 
 app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine")
 
@@ -84,3 +85,68 @@ def verify(path: Path) -> None:
     typer.echo(json.dumps({"valid": valid, "reason": reason}))
     if not valid:
         raise typer.Exit(1)
+
+
+@app.command("inspect-state")
+def inspect_state(
+    intent_id: str,
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+) -> None:
+    """Inspect persisted lifecycle events and execution result for an intent."""
+    store = LifecycleStore(database)
+    try:
+        record = store.execution_record(intent_id)
+        typer.echo(
+            json.dumps(
+                {
+                    "intent_id": intent_id,
+                    "events": [event.model_dump(mode="json") for event in store.events(intent_id)],
+                    "execution_record": record.model_dump(mode="json") if record else None,
+                    "reservation_held": store.reservation_exists(intent_id),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    finally:
+        store.close()
+
+
+@app.command("resolve-unknown")
+def resolve_unknown(
+    path: Path,
+    idempotency_key: str = typer.Option(..., "--idempotency-key"),
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+) -> None:
+    """Append an independently verified EXECUTED or FAILED resolution event."""
+    try:
+        event = StateEvent.model_validate_json(path.read_text(encoding="utf-8"))
+        store = LifecycleStore(database)
+        try:
+            sequence = store.resolve_unknown_execution(event, idempotency_key)
+        finally:
+            store.close()
+    except Exception as error:
+        typer.echo(f"execution resolution failed: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(json.dumps({"intent_id": event.intent_id, "sequence": sequence}))
+
+
+@app.command("settle")
+def settle(
+    path: Path,
+    idempotency_key: str = typer.Option(..., "--idempotency-key"),
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+) -> None:
+    """Record verified SETTLEMENT_PENDING -> SETTLED and release its reservation."""
+    try:
+        event = StateEvent.model_validate_json(path.read_text(encoding="utf-8"))
+        store = LifecycleStore(database)
+        try:
+            released = store.settle_and_release_reservation(event, idempotency_key)
+        finally:
+            store.close()
+    except Exception as error:
+        typer.echo(f"settlement failed: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(json.dumps({"intent_id": event.intent_id, "reservation_released": released}))

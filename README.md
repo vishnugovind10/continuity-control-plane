@@ -81,10 +81,20 @@ continuity list-scenarios
 continuity run-scenario settlement-divergence
 continuity run-all --output-dir artifacts
 continuity verify-evidence artifacts/institutional-asset-transfer.json
+continuity inspect-state <intent-id> --database continuity.sqlite3
 pytest
 ruff check .
 pip-audit
 ```
+
+For an execution left at `EXECUTION_UNKNOWN`, verify the outcome from an
+independent source before preparing a `StateEvent` JSON file and running
+`continuity resolve-unknown event.json --idempotency-key <key> --database continuity.sqlite3`.
+To release a held reservation after confirmed institutional settlement, first
+record `SETTLEMENT_PENDING`, then submit a `SETTLEMENT_PENDING -> SETTLED` event
+with `continuity settle settlement-event.json --idempotency-key <key> --database continuity.sqlite3`.
+These local commands record the operator's source assertion; they do not
+authenticate the source or connect to a provider.
 
 Example: `settlement-divergence` reports pre-execution `decision: GO`, but final `assurance_outcome: ABSTAIN`, `network_finality: true`, `reconciliation_status: MISMATCHED` and `institutional_settlement: false`. Every `run-all` JSON document includes the complete signed bundle and can be verified without rerunning the scenario.
 

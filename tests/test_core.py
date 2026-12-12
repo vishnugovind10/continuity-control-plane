@@ -804,6 +804,79 @@ def test_execution_gateway_keeps_timeout_unknown_and_never_retries() -> None:
     assert lifecycle.reservation_exists(intent.intent_id)
     assert lifecycle.expire_reservations(NOW + timedelta(days=1)) == ()
     assert lifecycle.reservation_exists(intent.intent_id)
+    lifecycle.resolve_unknown_execution(
+        StateEvent(
+            event_id=f"{intent.intent_id}:RECOVERED_EXECUTED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="EXECUTION_UNKNOWN",
+            next_state="EXECUTED",
+            occurred_at=NOW + timedelta(minutes=3),
+            source="independent-settlement-observer:verified",
+        ),
+        "gateway-timeout-key",
+    )
+    assert lifecycle.events(intent.intent_id)[-1].next_state == "EXECUTED"
+    assert lifecycle.reservation_exists(intent.intent_id)
+    assert gateway.execute(intent, "gateway-timeout-key").state == "EXECUTION_UNKNOWN"
+    assert adapter.calls == 1
+
+
+def test_settlement_releases_reservation_only_with_settled_transition() -> None:
+    intent, mandate = _base("gateway-settlement-release")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("6e" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+    lifecycle = LifecycleStore()
+    gateway = ExecutionGateway(snapshots=lambda: snapshot, clock=lambda: NOW, lifecycle=lifecycle)
+    assert gateway.execute(intent, "settlement-release-key").state == "CONFIRMED"
+    assert lifecycle.reservation_exists(intent.intent_id)
+
+    pending = StateEvent(
+        event_id=f"{intent.intent_id}:SETTLEMENT_PENDING",
+        intent_id=intent.intent_id,
+        correlation_id=intent.correlation_id,
+        previous_state="CONFIRMED",
+        next_state="SETTLEMENT_PENDING",
+        occurred_at=NOW + timedelta(minutes=1),
+        source="institutional-ledger-observer:verified",
+    )
+    lifecycle.append(pending)
+    settled = StateEvent(
+        event_id=f"{intent.intent_id}:SETTLED",
+        intent_id=intent.intent_id,
+        correlation_id=intent.correlation_id,
+        previous_state="SETTLEMENT_PENDING",
+        next_state="SETTLED",
+        occurred_at=NOW + timedelta(minutes=2),
+        source="institutional-ledger-observer:verified",
+    )
+    assert lifecycle.settle_and_release_reservation(settled, "settlement-release-key")
+    assert not lifecycle.reservation_exists(intent.intent_id)
+    assert lifecycle.events(intent.intent_id)[-1].next_state == "SETTLED"
+
+
+def test_settlement_release_rejects_unverified_state_jump() -> None:
+    store = LifecycleStore()
+    invalid = StateEvent(
+        event_id="premature-settlement",
+        intent_id="premature-settlement-intent",
+        previous_state="CONFIRMED",
+        next_state="SETTLED",
+        occurred_at=NOW,
+        source="test-observer",
+    )
+    try:
+        store.settle_and_release_reservation(invalid, "missing-key")
+    except ValueError as error:
+        assert "SETTLEMENT_PENDING -> SETTLED" in str(error)
+    else:
+        raise AssertionError("settlement release allowed a state jump")
 
 
 def test_execution_gateway_atomically_claims_concurrent_submissions() -> None:

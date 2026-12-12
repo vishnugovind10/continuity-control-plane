@@ -256,6 +256,72 @@ class LifecycleStore:
             return cursor.rowcount == 1
 
     @_serialized
+    def resolve_unknown_execution(self, event: StateEvent, idempotency_key: str) -> int:
+        """Record an independently established outcome without retrying dispatch."""
+        if event.previous_state != "EXECUTION_UNKNOWN" or event.next_state not in {
+            "EXECUTED",
+            "FAILED",
+        }:
+            raise ValueError("unknown execution must resolve to EXECUTED or FAILED")
+        if not event.source.strip() or not idempotency_key.strip():
+            raise ValueError("resolution source and idempotency key are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                claim = connection.execute(
+                    "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
+                    (event.intent_id,),
+                ).fetchone()
+                record = connection.execute(
+                    "SELECT record_json FROM execution_records WHERE intent_id=?",
+                    (event.intent_id,),
+                ).fetchone()
+                if not claim or claim["idempotency_key"] != idempotency_key:
+                    raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
+                if not record or ExecutionRecord.model_validate_json(
+                    record["record_json"]
+                ).state.value != "EXECUTION_UNKNOWN":
+                    raise LifecycleConflict("EXECUTION_NOT_UNKNOWN")
+                sequence = self._append_in_transaction(connection, event)
+                if event.next_state == "FAILED":
+                    connection.execute(
+                        "DELETE FROM reservations WHERE key=? AND intent_id=?",
+                        (idempotency_key, event.intent_id),
+                    )
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+            return sequence
+
+    @_serialized
+    def settle_and_release_reservation(self, event: StateEvent, idempotency_key: str) -> bool:
+        """Atomically record authoritative settlement and release its reservation."""
+        if (event.previous_state, event.next_state) != ("SETTLEMENT_PENDING", "SETTLED"):
+            raise ValueError("reservation release requires SETTLEMENT_PENDING -> SETTLED")
+        if not event.source.strip() or not idempotency_key.strip():
+            raise ValueError("settlement source and idempotency key are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                claim = connection.execute(
+                    "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
+                    (event.intent_id,),
+                ).fetchone()
+                if not claim or claim["idempotency_key"] != idempotency_key:
+                    raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
+                self._append_in_transaction(connection, event)
+                cursor = connection.execute(
+                    "DELETE FROM reservations WHERE key=? AND intent_id=?",
+                    (idempotency_key, event.intent_id),
+                )
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    @_serialized
     def reservation_exists(self, intent_id: str) -> bool:
         with closing(self._connect()) as connection:
             row = connection.execute(
