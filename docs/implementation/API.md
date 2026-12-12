@@ -117,12 +117,26 @@ request is bound to the current lifecycle state; stale requests cannot apply.
 Approval, event append, and any reservation release commit atomically. A
 verified failure releases the reservation, a verified execution keeps it held,
 and settlement releases it only at `SETTLEMENT_PENDING -> SETTLED`. Events
-retain maker and reviewer attribution plus evidence references. These routes
-record operator assertions; they do not fetch or authenticate cited evidence.
-The institution must verify evidence and configure separate maker and reviewer
-identities. The direct `*:breakglass` routes apply the transition with one
-operator and should be granted only under a local emergency policy. Neither
-workflow retries execution.
+retain maker and reviewer attribution, review reason, evidence references, and
+the verifier's result. Approval fails with `503` if no verifier is configured;
+it fails with `409` if the result is negative, stale, or bound to different
+references, intent, or outcome. Configure `recovery_evidence_verifier` when
+creating the app. It receives the authenticated reviewer identity and pending
+request and must authenticate and inspect authoritative source records. The API
+checks result binding and freshness (60 seconds by default, configurable with
+`recovery_evidence_max_age_seconds`) before allowing the state change. This
+callback boundary does not make a verifier implementation trustworthy by
+itself. The institution must configure separate maker and reviewer identities
+and validate its source adapters. The direct `*:breakglass` routes apply the
+transition with one operator and should be granted only under a local emergency
+policy. Neither workflow retries execution.
+
+The `continuity.api:app` environment factory supports authentication and local
+SQLite settings but does not load an evidence verifier from environment data.
+Recovery approvals through that factory return `503` until an embedding host
+creates the app in Python and supplies `recovery_evidence_verifier`. Do not
+replace the verifier with a request-body boolean or a self-reported source
+status.
 
 Example execution-recovery submission:
 

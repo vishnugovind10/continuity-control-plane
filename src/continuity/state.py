@@ -25,6 +25,7 @@ from continuity.models import (
     ExecutionStatus,
     Intent,
     Observation,
+    RecoveryEvidenceVerification,
     RecoveryKind,
     RecoveryRequest,
     RecoveryRequestStatus,
@@ -1359,6 +1360,7 @@ class LifecycleStore:
         approved: bool,
         reason: str,
         reviewed_at: datetime,
+        evidence_verification: RecoveryEvidenceVerification | None = None,
     ) -> RecoveryRequest:
         """Apply or reject a recovery proposal; approval and lifecycle change are atomic."""
         if not reviewer.strip() or not reason.strip():
@@ -1386,6 +1388,14 @@ class LifecycleStore:
                     raise LifecycleConflict("RECOVERY_REQUEST_ALREADY_REVIEWED")
                 if reviewer == request.requested_by:
                     raise LifecycleConflict("RECOVERY_SELF_APPROVAL_FORBIDDEN")
+                if approved and (
+                    evidence_verification is None
+                    or not evidence_verification.verified
+                    or evidence_verification.intent_id != request.intent_id
+                    or evidence_verification.outcome != request.outcome
+                    or evidence_verification.evidence_refs != request.evidence_refs
+                ):
+                    raise LifecycleConflict("RECOVERY_EVIDENCE_NOT_VERIFIED")
                 reviewed = request.model_copy(
                     update={
                         "reviewed_by": reviewer,
@@ -1453,6 +1463,7 @@ class LifecycleStore:
                     requested_by=request.requested_by,
                     reviewed_by=reviewer,
                     review_reason=reason,
+                    evidence_verification=evidence_verification,
                 )
                 sequence = self._append_in_transaction(connection, event)
                 if request.outcome in {"FAILED", "SETTLED"}:

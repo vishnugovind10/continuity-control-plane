@@ -375,8 +375,37 @@ class CryptoInventoryAssessment(StrictModel):
     )
 
 
+class RecoveryEvidenceVerification(StrictModel):
+    verification_id: str = Field(min_length=1, max_length=256)
+    verified: bool
+    intent_id: str = Field(min_length=1, max_length=256)
+    outcome: str = Field(min_length=1, max_length=64)
+    evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
+        min_length=1, max_length=32
+    )
+    source_ids: tuple[Annotated[str, Field(min_length=1, max_length=256)], ...] = Field(
+        min_length=1, max_length=16
+    )
+    verified_at: datetime
+    reason_codes: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_verification(self) -> RecoveryEvidenceVerification:
+        if any(not value.strip() for value in (*self.evidence_refs, *self.source_ids)):
+            raise ValueError("verification evidence and source IDs must not be blank")
+        if len(self.evidence_refs) != len(set(self.evidence_refs)):
+            raise ValueError("verification evidence references must be unique")
+        if len(self.source_ids) != len(set(self.source_ids)):
+            raise ValueError("verification source IDs must be unique")
+        if self.verified and self.reason_codes:
+            raise ValueError("verified results cannot include failure reason codes")
+        if not self.verified and not self.reason_codes:
+            raise ValueError("unverified results require a reason code")
+        return self
+
+
 class StateEvent(StrictModel):
-    schema_version: str = "1.2"
+    schema_version: str = "1.3"
     event_id: str
     intent_id: str
     correlation_id: str | None = None
@@ -391,6 +420,7 @@ class StateEvent(StrictModel):
     requested_by: str | None = None
     reviewed_by: str | None = None
     review_reason: str | None = Field(default=None, max_length=2000)
+    evidence_verification: RecoveryEvidenceVerification | None = None
 
     @model_validator(mode="after")
     def unique_evidence_refs(self) -> StateEvent:
@@ -410,6 +440,10 @@ class StateEvent(StrictModel):
             )
         if any(value is not None and not value.strip() for value in recovery_fields):
             raise ValueError("recovery event metadata must not be blank")
+        if self.recovery_request_id and (
+            self.evidence_verification is None or not self.evidence_verification.verified
+        ):
+            raise ValueError("reviewed recovery events require verified source evidence")
         return self
 
 

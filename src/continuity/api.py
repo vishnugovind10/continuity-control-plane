@@ -55,8 +55,10 @@ from continuity.models import (
     Observation,
     Reconciliation,
     ReconciliationRules,
+    RecoveryEvidenceVerification,
     RecoveryKind,
     RecoveryRequest,
+    RecoveryRequestStatus,
     RecoveryRequestSubmission,
     RecoveryReviewRequest,
     SignatureEnvelope,
@@ -187,6 +189,9 @@ class ApiIdentity:
 
 
 OperationalSnapshotProvider = Callable[[ApiIdentity, Intent], OperationalSnapshot]
+RecoveryEvidenceVerifier = Callable[
+    [ApiIdentity, RecoveryRequest], RecoveryEvidenceVerification
+]
 
 
 class JwtKeyUnavailable(RuntimeError):
@@ -327,6 +332,8 @@ class ApiService:
     tenant_store_lock: RLock
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None
     operational_snapshot_provider: OperationalSnapshotProvider | None = None
+    recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None
+    recovery_evidence_max_age_seconds: int = 60
     actor_id: str | None = None
     identity: ApiIdentity | None = None
 
@@ -479,11 +486,15 @@ def _create_service(
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
+    recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+    recovery_evidence_max_age_seconds: int = 60,
     execution_adapter: ExecutionAdapter | None = None,
 ) -> ApiService:
     credentials = dict(credentials or {})
     if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
         raise ValueError("API authentication and a 32-byte trusted mandate key are required")
+    if recovery_evidence_max_age_seconds < 1:
+        raise ValueError("recovery evidence maximum age must be positive")
     seen_tokens: set[str] = set()
     for token_id, credential in credentials.items():
         if not token_id.strip() or len(credential.token) < 32:
@@ -521,6 +532,8 @@ def _create_service(
         tenant_store_lock=RLock(),
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
+        recovery_evidence_verifier=recovery_evidence_verifier,
+        recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
     )
 
 
@@ -533,12 +546,16 @@ def create_app(
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
+    recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+    recovery_evidence_max_age_seconds: int = 60,
     execution_adapter: ExecutionAdapter | None = None,
     max_request_bytes: int = 1_048_576,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if max_request_bytes < 1:
         raise ValueError("max_request_bytes must be positive")
+    if recovery_evidence_max_age_seconds < 1:
+        raise ValueError("recovery evidence maximum age must be positive")
     if (credentials is None) != (trusted_public_key is None):
         raise ValueError("credentials and trusted_public_key must be provided together")
 
@@ -567,6 +584,8 @@ def create_app(
             trusted_discovery_keys=trusted_discovery_keys,
             jwt_authenticator=jwt_authenticator,
             operational_snapshot_provider=operational_snapshot_provider,
+            recovery_evidence_verifier=recovery_evidence_verifier,
+            recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
             execution_adapter=execution_adapter,
         )
         if credentials is not None and trusted_public_key is not None
@@ -879,6 +898,47 @@ def create_app(
         payload: RecoveryReviewRequest,
         principal: ApiPrincipal = Depends(require_principal("recovery:review")),
     ) -> RecoveryRequest:
+        request_record = principal.service.store.recovery_request(request_id)
+        if request_record is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="request not found")
+        evidence_verification = None
+        if (
+            payload.decision == "APPROVE"
+            and request_record.status == RecoveryRequestStatus.PENDING
+        ):
+            verifier = principal.service.recovery_evidence_verifier
+            if verifier is None or principal.service.identity is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="institutional recovery evidence verifier is not configured",
+                )
+            try:
+                evidence_verification = verifier(principal.service.identity, request_record)
+            except Exception as error:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="recovery source verification is unavailable",
+                ) from error
+            if not isinstance(evidence_verification, RecoveryEvidenceVerification):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="recovery verifier returned an invalid result",
+                )
+            verification_age = (
+                principal.service.clock() - evidence_verification.verified_at
+            ).total_seconds()
+            if (
+                not evidence_verification.verified
+                or evidence_verification.intent_id != request_record.intent_id
+                or evidence_verification.outcome != request_record.outcome
+                or evidence_verification.evidence_refs != request_record.evidence_refs
+                or verification_age < 0
+                or verification_age > principal.service.recovery_evidence_max_age_seconds
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="recovery evidence verification is invalid, stale, or mismatched",
+                )
         try:
             return principal.service.store.review_recovery_request(
                 request_id,
@@ -886,6 +946,7 @@ def create_app(
                 approved=payload.decision == "APPROVE",
                 reason=payload.reason,
                 reviewed_at=principal.service.clock(),
+                evidence_verification=evidence_verification,
             )
         except (LifecycleConflict, ValueError) as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error

@@ -405,7 +405,7 @@ function App() {
                 ],
                 [
                   "Maker-checker recovery",
-                  "A different authenticated principal must review unknown execution resolution or settlement. The event records both actors, reason, and evidence references; break-glass routes require separate scopes.",
+                  "A different authenticated principal must review unknown execution resolution or settlement. Approval requires a fresh institution verifier result bound to the intent, outcome, and evidence references; this static workspace is not connected to that API.",
                   "API REFERENCE ONLY",
                 ],
               ].map(([title, body, state], i) => (

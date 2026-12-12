@@ -28,6 +28,7 @@ from continuity.models import (
     ExecutionReceipt,
     InstitutionalLedgerEntry,
     Observation,
+    RecoveryEvidenceVerification,
     StateEvent,
 )
 from continuity.reference_host import build_demo_app
@@ -66,6 +67,7 @@ def _app(
     trusted_discovery_keys=None,
     jwt_authenticator=None,
     operational_snapshot_provider=None,
+    recovery_evidence_verifier=None,
     execution_adapter=None,
 ):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -82,6 +84,7 @@ def _app(
         trusted_discovery_keys=trusted_discovery_keys,
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
+        recovery_evidence_verifier=recovery_evidence_verifier,
         execution_adapter=execution_adapter,
     )
     return app, key
@@ -770,11 +773,28 @@ def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> Non
             observation_fresh=True,
         )
 
+    verifier_matches = False
+    verification_time = NOW
+
+    def verify_recovery_evidence(_identity, request):
+        return RecoveryEvidenceVerification(
+            verification_id=f"verification-{request.request_id}",
+            verified=True,
+            intent_id=request.intent_id,
+            outcome=request.outcome,
+            evidence_refs=(
+                request.evidence_refs if verifier_matches else ("different-evidence",)
+            ),
+            source_ids=("provider-status-reader", "independent-ledger-reader"),
+            verified_at=verification_time,
+        )
+
     app, _ = _app(
         tmp_path,
         credentials=credentials,
         execution_adapter=UnknownAdapter(),
         operational_snapshot_provider=snapshot,
+        recovery_evidence_verifier=verify_recovery_evidence,
     )
     with TestClient(app) as client:
         executed = client.post(
@@ -833,6 +853,38 @@ def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> Non
         assert review_view.json()["evidence_refs"] == ["provider-query-77"]
         assert review_view.json()["requested_by"] == "maker"
 
+        configured_verifier = app.state.api_service.recovery_evidence_verifier
+        app.state.api_service.recovery_evidence_verifier = None
+        no_verifier = client.post(
+            "/v1/recovery-requests/recovery-request-1/review",
+            json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
+            headers=_authorization(reviewer_token),
+        )
+        assert no_verifier.status_code == 503
+        assert no_verifier.json()["detail"] == (
+            "institutional recovery evidence verifier is not configured"
+        )
+        app.state.api_service.recovery_evidence_verifier = configured_verifier
+
+        mismatched = client.post(
+            "/v1/recovery-requests/recovery-request-1/review",
+            json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
+            headers=_authorization(reviewer_token),
+        )
+        assert mismatched.status_code == 409
+        assert mismatched.json()["detail"] == (
+            "recovery evidence verification is invalid, stale, or mismatched"
+        )
+        verifier_matches = True
+        verification_time = NOW - timedelta(minutes=2)
+        stale_verification = client.post(
+            "/v1/recovery-requests/recovery-request-1/review",
+            json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
+            headers=_authorization(reviewer_token),
+        )
+        assert stale_verification.status_code == 409
+        verification_time = NOW
+
         applied = client.post(
             "/v1/recovery-requests/recovery-request-1/review",
             json={"decision": "APPROVE", "reason": "The evidence has been independently reviewed."},
@@ -852,6 +904,13 @@ def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> Non
             state["events"][-1]["review_reason"]
             == "The evidence has been independently reviewed."
         )
+        assert state["events"][-1]["evidence_verification"]["verification_id"] == (
+            "verification-recovery-request-1"
+        )
+        assert state["events"][-1]["evidence_verification"]["source_ids"] == [
+            "provider-status-reader",
+            "independent-ledger-reader",
+        ]
         assert state["reservation_held"] is True
 
         events = app.state.api_service.store.events(intent.intent_id)
