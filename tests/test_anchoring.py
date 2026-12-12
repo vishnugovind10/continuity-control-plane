@@ -68,8 +68,8 @@ def test_archive_tracks_tenants_independently(tmp_path) -> None:
     ("changes", "message"),
     [
         ({"lifecycle_sequence": 1}, "sequence regressed"),
-        ({"lifecycle_sequence": 0, "lifecycle_hash": "a" * 64}, "without sequence advance"),
-        ({"lifecycle_sequence": 1, "lifecycle_hash": "0" * 64}, "without head change"),
+        ({"lifecycle_sequence": 2, "lifecycle_hash": "b" * 64}, "without sequence advance"),
+        ({"lifecycle_sequence": 3, "lifecycle_hash": "a" * 64}, "without head change"),
     ],
 )
 def test_archive_rejects_regressing_or_inconsistent_heads(tmp_path, changes, message) -> None:
@@ -88,7 +88,7 @@ def test_archive_verifier_detects_checkpoint_tampering(tmp_path) -> None:
     with sqlite3.connect(archive) as connection:
         connection.execute(
             "UPDATE audit_checkpoints SET checkpoint_json=?",
-            (json.dumps(_checkpoint(requested_by="tampered")),),
+            (json.dumps({**_checkpoint(), "requested_by": "tampered"}),),
         )
     assert verify_checkpoint_archive(archive) is False
 
