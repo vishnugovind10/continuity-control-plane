@@ -96,6 +96,12 @@ ruff check .
 pip-audit
 ```
 
+To run the bounded synthetic API integration host, use the
+[local API example](docs/implementation/API.md#runnable-local-host). It wires
+authenticated identity to a server-side signed mandate and snapshot, then
+dispatches only to the fixture adapter. It does not connect to a financial
+provider or move assets.
+
 For an execution left at `EXECUTION_UNKNOWN`, verify the outcome from an
 independent source before preparing a `StateEvent` JSON file and running
 `continuity resolve-unknown event.json --idempotency-key <key> --database continuity.sqlite3`.

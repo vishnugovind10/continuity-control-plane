@@ -88,8 +88,9 @@ clients cannot choose or override the tenant in a request. OpenAPI documentation
 is available at `/docs` and `/openapi.json`.
 
 `POST /v1/intents/evaluate` stores the latest decision for the intent.
-`POST /v1/intents/execute` runs only the built-in fixture adapter and records
-its lifecycle and receipt in the configured SQLite store. The API accepts
+`POST /v1/intents/execute` records lifecycle and receipt data in the configured
+SQLite store. The environment-based factory uses the built-in fixture adapter;
+an embedding host may inject an `ExecutionAdapter`. The API accepts
 economic snapshot fields in the request and observations through
 `POST /v1/observations`; those values are caller-supplied assertions in this
 reference mode. An embedding service can inject an
@@ -99,23 +100,52 @@ trusted key and economic/observation inputs from institution-controlled
 sources. When configured, this provider replaces every decision-state field in
 the request body; `mandate` and `mandate_signature` may then be omitted. Without
 the provider, those signed mandate fields are required. The provider is called
-at both authorization checkpoints during
-execution, so the provider must apply its own consistency and freshness rules.
-For example:
+at both authorization checkpoints during execution, so the provider must apply
+its own consistency and freshness rules.
 
-```python
-from continuity.api import ApiIdentity, create_app
-from continuity.gateway import OperationalSnapshot
-from continuity.models import Intent
+### Runnable local host
 
+The runnable example at
+`examples/reference_api_host.py` wires this provider to a signed synthetic
+mandate, fixed local exposure and liquidity values, and an explicit
+`FixtureAdapter`:
 
-def load_operational_snapshot(identity: ApiIdentity, intent: Intent) -> OperationalSnapshot:
-    # Read and validate this tenant's mandate, exposure, liquidity and observations
-    # through institution-controlled services; never trust values from the request.
-    raise NotImplementedError("connect institution-controlled source services")
+```powershell
+python examples/reference_api_host.py
+```
 
+Copy the generated local bearer token from the console, then submit a bounded
+synthetic operation. The only allowed target is `demo-counterparty` and the
+only allowed asset, resource and action are `SYNTH`, `demo-wallet`, and
+`transfer`. The fixture adapter does not contact a provider or move value.
 
-app = create_app(operational_snapshot_provider=load_operational_snapshot)
+```powershell
+$token = "PASTE_LOCAL_DEMO_TOKEN"
+$now = [DateTime]::UtcNow
+$intent = @{
+  intent_id = "demo-operation-001"
+  intent_type = "asset_transfer"
+  initiator = "demo-operator"
+  beneficiary = "demo-counterparty"
+  resource_id = "demo-wallet"
+  action = "transfer"
+  asset = "SYNTH"
+  amount = "10"
+  unit = "SYNTH"
+  domain = "local-demo-network"
+  created_at = $now.ToString("o")
+  expires_at = $now.AddMinutes(5).ToString("o")
+  correlation_id = "demo-correlation-001"
+}
+$body = @{
+  intent = $intent
+  idempotency_key = "demo-idempotency-001"
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/v1/intents/execute" `
+  -Headers @{ Authorization = "Bearer $token" } `
+  -ContentType "application/json" `
+  -Body $body
 ```
 
 The provider is an in-process integration boundary, not a bundled institutional

@@ -1,6 +1,7 @@
 import base64
 import json
 import threading
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import time
@@ -26,6 +27,7 @@ from continuity.models import (
     InstitutionalLedgerEntry,
     Observation,
 )
+from continuity.reference_host import build_demo_app
 from continuity.scenarios import NOW, _base
 
 FULL_SCOPES = frozenset(
@@ -136,6 +138,68 @@ def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
             headers=_authorization(credentials["read-only"].token),
         )
         assert response.status_code == 403
+
+
+def test_runnable_reference_host_uses_trusted_snapshot_and_fixture_adapter(tmp_path) -> None:
+    token = "local-demo-token-for-integration-test-only"
+    app, returned_token = build_demo_app(
+        token=token,
+        database_path=tmp_path / "reference-host.sqlite3",
+    )
+    assert returned_token == token
+    now = datetime.now(UTC)
+    intent = {
+        "intent_id": "host-demo-intent",
+        "intent_type": "asset_transfer",
+        "initiator": "demo-operator",
+        "beneficiary": "demo-counterparty",
+        "resource_id": "demo-wallet",
+        "action": "transfer",
+        "asset": "SYNTH",
+        "amount": "10",
+        "unit": "SYNTH",
+        "domain": "local-demo-network",
+        "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(minutes=5)).isoformat(),
+        "correlation_id": "host-demo-correlation",
+    }
+    headers = _authorization(token)
+    with TestClient(app) as client:
+        denied = client.post(
+            "/v1/intents/execute",
+            json={"intent": intent, "idempotency_key": "host-demo-key"},
+        )
+        assert denied.status_code == 401
+        result = client.post(
+            "/v1/intents/execute",
+            json={"intent": intent, "idempotency_key": "host-demo-key"},
+            headers=headers,
+        )
+        replay = client.post(
+            "/v1/intents/execute",
+            json={"intent": intent, "idempotency_key": "host-demo-key"},
+            headers=headers,
+        )
+        substituted = client.post(
+            "/v1/intents/execute",
+            json={
+                "intent": {
+                    **intent,
+                    "intent_id": "host-demo-substitution",
+                    "beneficiary": "attacker",
+                },
+                "idempotency_key": "host-demo-substitution-key",
+            },
+            headers=headers,
+        )
+
+    assert result.status_code == 200
+    assert result.json()["state"] == "CONFIRMED"
+    assert result.json()["receipt"]["beneficiary"] == "demo-counterparty"
+    assert replay.json() == result.json()
+    assert substituted.status_code == 200
+    assert substituted.json()["state"] == "REJECTED"
+    assert "COUNTERPARTY_NOT_AUTHORIZED" in substituted.json()["decision"]["reason_codes"]
 
 
 def test_api_credentials_are_isolated_by_configured_tenant(tmp_path) -> None:
