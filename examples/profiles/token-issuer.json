@@ -1,6 +1,27 @@
 {
-  "schema_version": "1.0", "profile_id": "token-issuer-reference", "customer_type": "token_issuer",
-  "focus_areas": ["issuance", "supply", "transfer-restrictions", "redemption", "collateral", "lifecycle-integrity"],
-  "resource_id": "issuer-contract-synthetic", "actions": ["issue", "transfer", "redeem"],
-  "assets": ["SYNTH-TOKEN"], "max_transaction": "25000", "max_exposure": "100000"
+  "actions": [
+    "issue",
+    "transfer",
+    "redeem"
+  ],
+  "assets": [
+    "SYNTH-TOKEN"
+  ],
+  "counterparties": [
+    "beneficiary-example"
+  ],
+  "customer_type": "token_issuer",
+  "focus_areas": [
+    "issuance",
+    "supply",
+    "transfer-restrictions",
+    "redemption",
+    "collateral",
+    "lifecycle-integrity"
+  ],
+  "max_exposure": "100000",
+  "max_transaction": "25000",
+  "profile_id": "token-issuer-reference",
+  "resource_id": "issuer-contract-synthetic",
+  "schema_version": "1.0"
 }

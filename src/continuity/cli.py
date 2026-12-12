@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import typer
 
 from continuity.engine import (
     assess_crypto_inventory,
+    evaluate,
     verify_crypto_discovery_signature,
     verify_evidence,
 )
@@ -17,8 +20,10 @@ from continuity.models import (
     CryptoDiscoverySubmission,
     CryptoInventoryAssessmentRequest,
     CustomerProfile,
+    DecisionKind,
     EvidenceBundle,
     Intent,
+    Mandate,
     StateEvent,
 )
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
@@ -81,6 +86,69 @@ def validate_profile(path: Path) -> None:
             }
         )
     )
+
+
+@app.command("evaluate-profile")
+def evaluate_profile(
+    profile_path: Path,
+    intent_path: Path,
+    evaluated_at: str | None = typer.Option(None, "--evaluated-at"),
+    current_exposure: Decimal = typer.Option(Decimal("0"), "--current-exposure"),
+    fixture_observation_fresh: bool = typer.Option(
+        False,
+        "--fixture-observation-fresh",
+        help="Use a synthetic fresh observation for this local profile demonstration.",
+    ),
+) -> None:
+    """Evaluate a synthetic intent against one customer profile; never dispatches."""
+    try:
+        profile = CustomerProfile.model_validate_json(profile_path.read_text(encoding="utf-8"))
+        intent = Intent.model_validate_json(intent_path.read_text(encoding="utf-8"))
+        now = (
+            datetime.fromisoformat(evaluated_at.replace("Z", "+00:00"))
+            if evaluated_at
+            else datetime.now(UTC)
+        )
+        if now.utcoffset() is None or current_exposure < 0:
+            raise ValueError("evaluation time must be timezone-aware and exposure non-negative")
+        mandate = Mandate(
+            mandate_id=f"profile-{profile.profile_id}",
+            subject=intent.initiator,
+            resources=frozenset({profile.resource_id}),
+            actions=profile.actions,
+            assets=profile.assets,
+            counterparties=profile.counterparties,
+            max_transaction=profile.max_transaction,
+            max_exposure=profile.max_exposure,
+            valid_from=now - timedelta(seconds=1),
+            valid_until=max(intent.expires_at, now + timedelta(seconds=1)),
+        )
+        decision = evaluate(
+            intent,
+            mandate,
+            now=now,
+            current_exposure=current_exposure,
+            institutional_limit=profile.max_exposure,
+            observation_fresh=fixture_observation_fresh,
+        )
+    except Exception as error:
+        typer.echo(f"profile evaluation failed: {error}", err=True)
+        raise typer.Exit(2) from error
+
+    typer.echo(
+        json.dumps(
+            {
+                "profile_id": profile.profile_id,
+                "intent_id": intent.intent_id,
+                "mode": "synthetic-profile-only",
+                "decision": decision.model_dump(mode="json"),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    if decision.outcome != DecisionKind.GO:
+        raise typer.Exit(1)
 
 
 @app.command("assess-crypto-inventory")

@@ -1,6 +1,29 @@
 {
-  "schema_version": "1.0", "profile_id": "bank-reference", "customer_type": "bank",
-  "focus_areas": ["tokenised-deposits", "payments", "liquidity", "collateral", "settlement", "treasury-delegation", "reconciliation"],
-  "resource_id": "treasury-account-synthetic", "actions": ["payment", "transfer", "collateral_move"],
-  "assets": ["SYNTH-DEP", "SYNTH-CASH"], "max_transaction": "10000", "max_exposure": "50000"
+  "actions": [
+    "payment",
+    "transfer",
+    "collateral_move"
+  ],
+  "assets": [
+    "SYNTH-DEP",
+    "SYNTH-CASH"
+  ],
+  "counterparties": [
+    "beneficiary-example"
+  ],
+  "customer_type": "bank",
+  "focus_areas": [
+    "tokenised-deposits",
+    "payments",
+    "liquidity",
+    "collateral",
+    "settlement",
+    "treasury-delegation",
+    "reconciliation"
+  ],
+  "max_exposure": "50000",
+  "max_transaction": "10000",
+  "profile_id": "bank-reference",
+  "resource_id": "treasury-account-synthetic",
+  "schema_version": "1.0"
 }

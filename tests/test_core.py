@@ -736,10 +736,70 @@ def test_crypto_discovery_report_signature_and_cli_verification(tmp_path) -> Non
     assert '"valid": true' in result.stdout
 
 
-def test_all_customer_profiles_validate() -> None:
+def test_all_customer_profiles_validate_and_run_through_shared_policy_engine(
+    tmp_path: Path,
+) -> None:
+    from continuity.cli import app
+
     profiles = Path(__file__).parents[1] / "examples" / "profiles"
     for path in profiles.glob("*.json"):
-        CustomerProfile.model_validate_json(path.read_text(encoding="utf-8"))
+        profile = CustomerProfile.model_validate_json(path.read_text(encoding="utf-8"))
+        intent = Intent(
+            intent_id=f"intent-{profile.profile_id}",
+            intent_type="profile_demo",
+            initiator="synthetic-profile-actor",
+            beneficiary=next(iter(profile.counterparties)),
+            resource_id=profile.resource_id,
+            action=next(iter(profile.actions)),
+            asset=next(iter(profile.assets)),
+            amount=min(Decimal("1"), profile.max_transaction),
+            unit=next(iter(profile.assets)),
+            domain="synthetic-domain",
+            created_at=NOW - timedelta(minutes=1),
+            expires_at=NOW + timedelta(minutes=10),
+            correlation_id=f"correlation-{profile.profile_id}",
+        )
+        intent_path = tmp_path / f"{profile.profile_id}-intent.json"
+        intent_path.write_text(intent.model_dump_json(), encoding="utf-8")
+        result = CliRunner().invoke(
+            app,
+            [
+                "evaluate-profile",
+                str(path),
+                str(intent_path),
+                "--evaluated-at",
+                NOW.isoformat(),
+                "--fixture-observation-fresh",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["decision"]["outcome"] == "GO"
+
+
+def test_profile_evaluation_fails_closed_for_counterparty_or_missing_evidence(
+    tmp_path: Path,
+) -> None:
+    from continuity.cli import app
+
+    profile_path = Path(__file__).parents[1] / "examples" / "profiles" / "bank.json"
+    intent, _ = _base("profile-boundary")
+    intent = intent.model_copy(update={"beneficiary": "unlisted-counterparty"})
+    intent_path = tmp_path / "intent.json"
+    intent_path.write_text(intent.model_dump_json(), encoding="utf-8")
+    base_args = [
+        "evaluate-profile",
+        str(profile_path),
+        str(intent_path),
+        "--evaluated-at",
+        NOW.isoformat(),
+    ]
+    counterparty_result = CliRunner().invoke(app, [*base_args, "--fixture-observation-fresh"])
+    assert counterparty_result.exit_code == 1
+    assert "COUNTERPARTY_NOT_AUTHORIZED" in counterparty_result.stdout
+
+    stale_result = CliRunner().invoke(app, base_args)
+    assert stale_result.exit_code == 1
+    assert "CRITICAL_OBSERVATION_STALE" in stale_result.stdout
 
 
 def test_lifecycle_rejects_skipping_authorization() -> None:

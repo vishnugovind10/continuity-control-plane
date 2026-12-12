@@ -1,6 +1,26 @@
 {
-  "schema_version": "1.0", "profile_id": "custodian-reference", "customer_type": "custodian",
-  "focus_areas": ["wallet-access", "transaction-authority", "mpc-signing-boundary", "counterparty-restrictions", "asset-movement", "evidence"],
-  "resource_id": "wallet-synthetic", "actions": ["read", "transfer"],
-  "assets": ["SYNTH-ASSET"], "max_transaction": "5000", "max_exposure": "20000"
+  "actions": [
+    "read",
+    "transfer"
+  ],
+  "assets": [
+    "SYNTH-ASSET"
+  ],
+  "counterparties": [
+    "beneficiary-example"
+  ],
+  "customer_type": "custodian",
+  "focus_areas": [
+    "wallet-access",
+    "transaction-authority",
+    "mpc-signing-boundary",
+    "counterparty-restrictions",
+    "asset-movement",
+    "evidence"
+  ],
+  "max_exposure": "20000",
+  "max_transaction": "5000",
+  "profile_id": "custodian-reference",
+  "resource_id": "wallet-synthetic",
+  "schema_version": "1.0"
 }

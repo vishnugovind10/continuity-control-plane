@@ -392,6 +392,7 @@ class CustomerProfile(StrictModel):
     resource_id: str
     actions: frozenset[str]
     assets: frozenset[str]
+    counterparties: frozenset[str] = frozenset()
     max_transaction: Decimal = Field(gt=0)
     max_exposure: Decimal = Field(gt=0)
 

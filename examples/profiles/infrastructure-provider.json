@@ -1,6 +1,27 @@
 {
-  "schema_version": "1.0", "profile_id": "infrastructure-provider-reference", "customer_type": "infrastructure_provider",
-  "focus_areas": ["nodes", "validators", "availability", "provider-dependencies", "cryptographic-capabilities", "infrastructure-obligations"],
-  "resource_id": "validator-cluster-synthetic", "actions": ["observe", "operate", "failover"],
-  "assets": ["COMPUTE-UNIT"], "max_transaction": "1000", "max_exposure": "10000"
+  "actions": [
+    "observe",
+    "operate",
+    "failover"
+  ],
+  "assets": [
+    "COMPUTE-UNIT"
+  ],
+  "counterparties": [
+    "beneficiary-example"
+  ],
+  "customer_type": "infrastructure_provider",
+  "focus_areas": [
+    "nodes",
+    "validators",
+    "availability",
+    "provider-dependencies",
+    "cryptographic-capabilities",
+    "infrastructure-obligations"
+  ],
+  "max_exposure": "10000",
+  "max_transaction": "1000",
+  "profile_id": "infrastructure-provider-reference",
+  "resource_id": "validator-cluster-synthetic",
+  "schema_version": "1.0"
 }

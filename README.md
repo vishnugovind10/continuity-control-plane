@@ -32,6 +32,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - An OIDC JWT access-token verification option using issuer-pinned JWKS, audience and expiry checks, scope enforcement, and identity-provider tenant claims.
 - A versioned cryptographic inventory with revision-bound migration approvals and ownership handoffs, plus Ed25519-verified discovery report ingestion against configured source keys.
 - Seven machine-readable scenarios and five example profiles.
+- A shared-engine profile evaluator for bank, custodian, token issuer, infrastructure provider and autonomous-agent configurations. It exercises profile resource, action, asset, counterparty and exposure limits without dispatching an operation.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
 The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. The lifecycle log's SHA-256 chain detects content edits and broken links; anchor the exported head hash outside the database to detect truncation. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
@@ -50,6 +51,28 @@ npm run dev
 npm test
 npm run build
 ```
+
+### Evaluate a customer profile
+
+The sample intent is bounded by the autonomous-agent profile. Profile evaluation
+uses the same mandate and policy checks as the core engine and never executes an
+operation. Without a fresh observation it returns `ABSTAIN`; the explicit flag
+below supplies synthetic evidence for this demo only:
+
+```bash
+continuity validate-profile examples/profiles/autonomous-agent-provider.json
+continuity evaluate-profile \
+  examples/profiles/autonomous-agent-provider.json examples/intent.json \
+  --fixture-observation-fresh
+continuity evaluate-profile \
+  examples/profiles/autonomous-agent-provider.json examples/intent.json \
+  --fixture-observation-fresh --current-exposure 995
+```
+
+The first evaluation returns `GO`; the second returns `NO_GO` because the
+aggregate exposure would exceed the profile limit. Non-`GO` evaluations exit
+with status 1. Profile evaluations are synthetic policy demonstrations, not
+signed authority, trusted production observations, or dispatch permission.
 
 After changing scenario generation, regenerate root artifacts and refresh the web copies before committing:
 
