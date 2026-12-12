@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "Decision": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "decision_id": {
+          "title": "Decision Id",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
+        },
+        "evaluated_at": {
+          "format": "date-time",
+          "title": "Evaluated At",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "policy_version": {
+          "default": "local-reference-v1",
+          "title": "Policy Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision_id",
+        "intent_id",
+        "outcome",
+        "reason_codes",
+        "evaluated_at",
+        "expires_at"
+      ],
+      "title": "Decision",
+      "type": "object"
+    },
+    "DecisionKind": {
+      "enum": [
+        "GO",
+        "CONDITIONAL",
+        "NO_GO",
+        "ABSTAIN"
+      ],
+      "title": "DecisionKind",
+      "type": "string"
+    },
+    "ExecutionReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "execution_id": {
+          "title": "Execution Id",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "beneficiary": {
+          "title": "Beneficiary",
+          "type": "string"
+        },
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
+        },
+        "network_finality": {
+          "title": "Network Finality",
+          "type": "boolean"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "intent_id",
+        "idempotency_key",
+        "status",
+        "beneficiary",
+        "asset",
+        "amount",
+        "network_finality",
+        "observed_at"
+      ],
+      "title": "ExecutionReceipt",
+      "type": "object"
+    },
+    "ExecutionRecordState": {
+      "enum": [
+        "REJECTED",
+        "CONFIRMED",
+        "FAILED",
+        "EXECUTION_UNKNOWN"
+      ],
+      "title": "ExecutionRecordState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "intent_id": {
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/ExecutionRecordState"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "receipt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionReceipt"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "intent_id",
+    "idempotency_key",
+    "state",
+    "decision",
+    "recorded_at"
+  ],
+  "title": "ExecutionRecord",
+  "type": "object"
+}

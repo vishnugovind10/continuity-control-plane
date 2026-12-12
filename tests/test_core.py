@@ -27,6 +27,7 @@ from continuity.models import (
     DecisionKind,
     EvidenceBundle,
     ExecutionReceipt,
+    ExecutionRecord,
     Intent,
     Mandate,
     Observation,
@@ -253,6 +254,7 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "execution.schema.json": ExecutionReceipt,
         "observation.schema.json": Observation,
         "state-event.schema.json": StateEvent,
+        "execution-record.schema.json": ExecutionRecord,
         "reconciliation.schema.json": Reconciliation,
         "evidence-bundle.schema.json": EvidenceBundle,
         "mandate-signature.schema.json": SignatureEnvelope,
@@ -437,7 +439,7 @@ def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
     )
 
 
-def test_execution_gateway_records_confirmation_and_prevents_replay() -> None:
+def test_execution_gateway_records_confirmation_and_prevents_replay(tmp_path: Path) -> None:
     intent, mandate = _base("gateway-confirmed")
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("6e" * 32))
     snapshot = OperationalSnapshot(
@@ -447,27 +449,96 @@ def test_execution_gateway_records_confirmation_and_prevents_replay() -> None:
         available_balance=Decimal("100"),
         observation_fresh=True,
     )
-    lifecycle = LifecycleStore()
+    lifecycle_path = tmp_path / "lifecycle.sqlite3"
+    reservation_path = tmp_path / "reservations.sqlite3"
+    lifecycle = LifecycleStore(lifecycle_path)
+    reservations = ReservationLedger(reservation_path)
     gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(),
+        reservations=reservations,
         lifecycle=lifecycle,
     )
 
     first = gateway.execute(intent, "gateway-confirmed-key")
-    replay = gateway.execute(intent, "gateway-confirmed-key")
+    lifecycle.close()
+    reservations.close()
+    recovered_store = LifecycleStore(lifecycle_path)
+    replay = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(reservation_path),
+        lifecycle=recovered_store,
+    ).execute(intent, "gateway-confirmed-key")
 
     assert first.state == "CONFIRMED"
     assert first.receipt is not None and first.receipt.status == "CONFIRMED"
-    assert replay.state == "CONFIRMED"
-    assert replay.receipt is None
-    assert replay.decision.outcome == DecisionKind.ABSTAIN
-    assert replay.decision.reason_codes == ("INTENT_ALREADY_PROCESSED",)
-    assert [event.next_state for event in lifecycle.events(intent.intent_id)] == [
+    assert replay == first
+    assert [event.next_state for event in recovered_store.events(intent.intent_id)] == [
         "VALIDATED",
         "AUTHORIZED",
         "RESERVED",
+        "SUBMITTED",
+        "EXECUTED",
+        "CONFIRMED",
+    ]
+
+
+def test_execution_gateway_recovers_state_after_result_commit(tmp_path: Path) -> None:
+    intent, mandate = _base("gateway-recover-result")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("4a" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+
+    class CountingAdapter:
+        calls = 0
+
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            self.calls += 1
+            return fixture_execute(intent, idempotency_key)
+
+    lifecycle_path = tmp_path / "recovery-lifecycle.sqlite3"
+    reservation_path = tmp_path / "recovery-reservations.sqlite3"
+    first_adapter = CountingAdapter()
+    first_gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(reservation_path),
+        lifecycle=LifecycleStore(lifecycle_path),
+        adapter=first_adapter,
+    )
+
+    def interrupt_after_result(record: ExecutionRecord):
+        raise RuntimeError("simulated process stop after result commit")
+
+    first_gateway._restore = interrupt_after_result
+    try:
+        first_gateway.execute(intent, "gateway-recover-key")
+    except RuntimeError as error:
+        assert "simulated process stop" in str(error)
+    else:
+        raise AssertionError("simulated interruption did not occur")
+    assert first_adapter.calls == 1
+
+    second_adapter = CountingAdapter()
+    recovered_store = LifecycleStore(lifecycle_path)
+    recovered = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(reservation_path),
+        lifecycle=recovered_store,
+        adapter=second_adapter,
+    ).execute(intent, "gateway-recover-key")
+
+    assert recovered.state == "CONFIRMED"
+    assert recovered.receipt is not None
+    assert second_adapter.calls == 0
+    assert [event.next_state for event in recovered_store.events(intent.intent_id)][-3:] == [
         "SUBMITTED",
         "EXECUTED",
         "CONFIRMED",
@@ -551,7 +622,10 @@ def test_execution_gateway_atomically_claims_concurrent_submissions() -> None:
 
     assert adapter.calls == 1
     assert sum(result.state == "CONFIRMED" for result in results) == 1
-    assert sum(result.decision.outcome == DecisionKind.ABSTAIN for result in results) == 1
+    assert all(
+        result.state == "CONFIRMED" or result.decision.outcome == DecisionKind.ABSTAIN
+        for result in results
+    )
 
 
 def test_execution_gateway_abstains_on_receipt_bound_to_another_intent() -> None:

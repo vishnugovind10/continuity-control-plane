@@ -19,6 +19,8 @@ from continuity.models import (
     Decision,
     DecisionKind,
     ExecutionReceipt,
+    ExecutionRecord,
+    ExecutionRecordState,
     Intent,
     Mandate,
     SignatureEnvelope,
@@ -108,9 +110,99 @@ class ExecutionGateway:
             require_hybrid=snapshot.require_hybrid,
         )
 
-    def _reject(self, intent: Intent, decision: Decision, previous: str) -> GatewayResult:
-        self._event(intent, previous, "REJECTED", "execution-gateway:authorization-denied")
-        return GatewayResult(decision=decision, state="REJECTED")
+    def _reject(
+        self, intent: Intent, idempotency_key: str, decision: Decision
+    ) -> GatewayResult:
+        record = ExecutionRecord(
+            intent_id=intent.intent_id,
+            idempotency_key=idempotency_key,
+            state=ExecutionRecordState.REJECTED,
+            decision=decision,
+            recorded_at=self.clock(),
+        )
+        self.lifecycle.save_execution_record(record)
+        self._restore(record)
+        return GatewayResult(
+            decision=record.decision, state=record.state.value, receipt=record.receipt
+        )
+
+    def _restore(self, record: ExecutionRecord) -> GatewayResult:
+        """Complete a persisted result's state events after an interrupted process."""
+        history = self.lifecycle.events(record.intent_id)
+        current = history[-1].next_state if history else "CREATED"
+        if record.state == ExecutionRecordState.REJECTED and current in {
+            "VALIDATED",
+            "AUTHORIZED",
+            "RESERVED",
+        }:
+            self._event(
+                Intent.model_construct(
+                    intent_id=record.intent_id,
+                    correlation_id=history[0].correlation_id,
+                ),
+                current,
+                "REJECTED",
+                "execution-gateway:authorization-denied",
+            )
+        if record.state == ExecutionRecordState.REJECTED and any(
+            event.next_state == "RESERVED" for event in history
+        ):
+            self.reservations.release(record.idempotency_key, record.intent_id)
+        elif record.state == ExecutionRecordState.CONFIRMED:
+            intent = self._intent_for_events(record.intent_id)
+            if current == "SUBMITTED":
+                self._event(intent, "SUBMITTED", "EXECUTED", "execution-gateway:adapter-receipt")
+                current = "EXECUTED"
+            if current == "EXECUTED":
+                self._event(intent, "EXECUTED", "CONFIRMED", "execution-gateway:adapter-receipt")
+        elif record.state == ExecutionRecordState.FAILED:
+            if current == "SUBMITTED":
+                self._event(
+                    self._intent_for_events(record.intent_id),
+                    "SUBMITTED",
+                    "FAILED",
+                    "execution-gateway:adapter-failure",
+                )
+            self.reservations.release(record.idempotency_key, record.intent_id)
+        elif record.state == ExecutionRecordState.EXECUTION_UNKNOWN and current == "SUBMITTED":
+            self._event(
+                self._intent_for_events(record.intent_id),
+                "SUBMITTED",
+                "EXECUTION_UNKNOWN",
+                "execution-gateway:adapter-outcome-unknown",
+            )
+        return GatewayResult(
+            decision=record.decision,
+            state=record.state.value,
+            receipt=record.receipt,
+        )
+
+    def _intent_for_events(self, intent_id: str) -> Intent:
+        """Find the immutable correlation binding retained by the lifecycle log."""
+        history = self.lifecycle.events(intent_id)
+        return Intent.model_construct(
+            intent_id=intent_id,
+            correlation_id=history[0].correlation_id,
+        )
+
+    def _save_result(
+        self,
+        intent: Intent,
+        idempotency_key: str,
+        decision: Decision,
+        state: ExecutionRecordState,
+        receipt: ExecutionReceipt | None = None,
+    ) -> GatewayResult:
+        record = ExecutionRecord(
+            intent_id=intent.intent_id,
+            idempotency_key=idempotency_key,
+            state=state,
+            decision=decision,
+            receipt=receipt,
+            recorded_at=self.clock(),
+        )
+        self.lifecycle.save_execution_record(record)
+        return self._restore(record)
 
     def execute(self, intent: Intent, idempotency_key: str) -> GatewayResult:
         """Authorize, reserve, revalidate, then submit once through the fixture adapter."""
@@ -119,6 +211,9 @@ class ExecutionGateway:
         claimed = self.lifecycle.claim_execution(
             intent.intent_id, idempotency_key, intent_digest(intent)
         )
+        record = self.lifecycle.execution_record(intent.intent_id)
+        if record:
+            return self._restore(record)
         history = self.lifecycle.events(intent.intent_id)
         if history or not claimed:
             if history:
@@ -145,7 +240,7 @@ class ExecutionGateway:
         snapshot = self.snapshots()
         decision = self._decision(intent, snapshot)
         if decision.outcome != DecisionKind.GO:
-            return self._reject(intent, decision, "VALIDATED")
+            return self._reject(intent, idempotency_key, decision)
 
         self._event(intent, "VALIDATED", "AUTHORIZED", "execution-gateway:mandate-check")
         if not self.reservations.reserve(idempotency_key, intent, snapshot.available_balance):
@@ -156,26 +251,18 @@ class ExecutionGateway:
                     "evaluated_at": self.clock(),
                 }
             )
-            return self._reject(intent, denied, "AUTHORIZED")
+            return self._reject(intent, idempotency_key, denied)
         self._event(intent, "AUTHORIZED", "RESERVED", "execution-gateway:reservation")
 
         latest = self.snapshots()
         decision = self._decision(intent, latest)
         if decision.outcome != DecisionKind.GO:
-            self._reject(intent, decision, "RESERVED")
-            self.reservations.release(idempotency_key, intent.intent_id)
-            return GatewayResult(decision=decision, state="REJECTED")
+            return self._reject(intent, idempotency_key, decision)
 
         self._event(intent, "RESERVED", "SUBMITTED", "execution-gateway:fixture-dispatch")
         try:
             receipt = self.adapter.execute(intent, idempotency_key)
         except Exception:
-            self._event(
-                intent,
-                "SUBMITTED",
-                "EXECUTION_UNKNOWN",
-                "execution-gateway:adapter-outcome-unknown",
-            )
             unknown = decision.model_copy(
                 update={
                     "outcome": DecisionKind.ABSTAIN,
@@ -183,15 +270,14 @@ class ExecutionGateway:
                     "evaluated_at": self.clock(),
                 }
             )
-            return GatewayResult(decision=unknown, state="EXECUTION_UNKNOWN")
+            return self._save_result(
+                intent,
+                idempotency_key,
+                unknown,
+                ExecutionRecordState.EXECUTION_UNKNOWN,
+            )
 
         if receipt.intent_id != intent.intent_id or receipt.idempotency_key != idempotency_key:
-            self._event(
-                intent,
-                "SUBMITTED",
-                "EXECUTION_UNKNOWN",
-                "execution-gateway:receipt-binding-invalid",
-            )
             unknown = decision.model_copy(
                 update={
                     "outcome": DecisionKind.ABSTAIN,
@@ -199,15 +285,22 @@ class ExecutionGateway:
                     "evaluated_at": self.clock(),
                 }
             )
-            return GatewayResult(decision=unknown, state="EXECUTION_UNKNOWN", receipt=receipt)
+            return self._save_result(
+                intent,
+                idempotency_key,
+                unknown,
+                ExecutionRecordState.EXECUTION_UNKNOWN,
+            )
 
         if receipt.status == "CONFIRMED":
-            self._event(intent, "SUBMITTED", "EXECUTED", "execution-gateway:adapter-receipt")
-            self._event(intent, "EXECUTED", "CONFIRMED", "execution-gateway:adapter-receipt")
-            return GatewayResult(decision=decision, state="CONFIRMED", receipt=receipt)
+            return self._save_result(
+                intent,
+                idempotency_key,
+                decision,
+                ExecutionRecordState.CONFIRMED,
+                receipt,
+            )
         if receipt.status == "FAILED":
-            self._event(intent, "SUBMITTED", "FAILED", "execution-gateway:adapter-failure")
-            self.reservations.release(idempotency_key, intent.intent_id)
             failed = decision.model_copy(
                 update={
                     "outcome": DecisionKind.NO_GO,
@@ -215,11 +308,14 @@ class ExecutionGateway:
                     "evaluated_at": self.clock(),
                 }
             )
-            return GatewayResult(decision=failed, state="FAILED", receipt=receipt)
+            return self._save_result(
+                intent,
+                idempotency_key,
+                failed,
+                ExecutionRecordState.FAILED,
+                receipt,
+            )
 
-        self._event(
-            intent, "SUBMITTED", "EXECUTION_UNKNOWN", "execution-gateway:adapter-unresolved"
-        )
         unknown = decision.model_copy(
             update={
                 "outcome": DecisionKind.ABSTAIN,
@@ -227,4 +323,10 @@ class ExecutionGateway:
                 "evaluated_at": self.clock(),
             }
         )
-        return GatewayResult(decision=unknown, state="EXECUTION_UNKNOWN", receipt=receipt)
+        return self._save_result(
+            intent,
+            idempotency_key,
+            unknown,
+            ExecutionRecordState.EXECUTION_UNKNOWN,
+            receipt,
+        )

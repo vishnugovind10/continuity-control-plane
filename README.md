@@ -22,6 +22,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
 - A durable SQLite lifecycle event log with serialized transitions, ordering, provenance, and replay-safe event IDs.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
+- Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - Six machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.

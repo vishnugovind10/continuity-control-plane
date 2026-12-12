@@ -103,6 +103,47 @@ class ExecutionReceipt(StrictModel):
     observed_at: datetime
 
 
+class ExecutionRecordState(StrEnum):
+    REJECTED = "REJECTED"
+    CONFIRMED = "CONFIRMED"
+    FAILED = "FAILED"
+    EXECUTION_UNKNOWN = "EXECUTION_UNKNOWN"
+
+
+class ExecutionRecord(StrictModel):
+    intent_id: str
+    idempotency_key: str
+    state: ExecutionRecordState
+    decision: Decision
+    receipt: ExecutionReceipt | None = None
+    recorded_at: datetime
+
+    @model_validator(mode="after")
+    def validate_record_bindings(self) -> ExecutionRecord:
+        if self.decision.intent_id != self.intent_id:
+            raise ValueError("decision must reference the recorded intent")
+        if self.receipt and (
+            self.receipt.intent_id != self.intent_id
+            or self.receipt.idempotency_key != self.idempotency_key
+        ):
+            raise ValueError("receipt must match the recorded intent and idempotency key")
+        if self.state == ExecutionRecordState.REJECTED and self.receipt is not None:
+            raise ValueError("rejected operation cannot include an execution receipt")
+        if self.state == ExecutionRecordState.CONFIRMED and (
+            self.receipt is None or self.receipt.status != "CONFIRMED"
+        ):
+            raise ValueError("confirmed operation requires a confirmed receipt")
+        if self.state == ExecutionRecordState.FAILED and (
+            self.receipt is None or self.receipt.status != "FAILED"
+        ):
+            raise ValueError("failed operation requires a failed receipt")
+        if self.state == ExecutionRecordState.EXECUTION_UNKNOWN and self.receipt and (
+            self.receipt.status in {"CONFIRMED", "FAILED"}
+        ):
+            raise ValueError("unknown operation cannot include a terminal receipt")
+        return self
+
+
 class Observation(StrictModel):
     observation_id: str
     source: str

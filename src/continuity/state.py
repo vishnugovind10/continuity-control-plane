@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import RLock
 
 from continuity.lifecycle import validate_transition
-from continuity.models import StateEvent
+from continuity.models import ExecutionRecord, StateEvent
 
 
 class LifecycleConflict(ValueError):
@@ -62,6 +62,11 @@ class LifecycleStore:
                 "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
                 "intent_sha256 TEXT NOT NULL)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS execution_records ("
+                "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
+                "record_json TEXT NOT NULL)"
+            )
 
     @_serialized
     def claim_execution(self, intent_id: str, idempotency_key: str, intent_sha256: str) -> bool:
@@ -91,6 +96,45 @@ class LifecycleStore:
             ) == (intent_id, idempotency_key, intent_sha256):
                 return False
             raise LifecycleConflict("EXECUTION_CLAIM_CONFLICT")
+
+    @_serialized
+    def save_execution_record(self, record: ExecutionRecord) -> bool:
+        """Save an immutable operation outcome; return false for an exact replay."""
+        encoded = record.model_dump_json()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            claim = connection.execute(
+                "SELECT idempotency_key FROM execution_claims WHERE intent_id=?",
+                (record.intent_id,),
+            ).fetchone()
+            if not claim or claim["idempotency_key"] != record.idempotency_key:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
+            existing = connection.execute(
+                "SELECT record_json FROM execution_records WHERE intent_id=? OR idempotency_key=?",
+                (record.intent_id, record.idempotency_key),
+            ).fetchone()
+            if existing:
+                connection.execute("ROLLBACK")
+                if existing["record_json"] != encoded:
+                    raise LifecycleConflict("EXECUTION_RECORD_CONFLICT")
+                return False
+            connection.execute(
+                "INSERT INTO execution_records(intent_id,idempotency_key,record_json) "
+                "VALUES(?,?,?)",
+                (record.intent_id, record.idempotency_key, encoded),
+            )
+            connection.execute("COMMIT")
+            return True
+
+    @_serialized
+    def execution_record(self, intent_id: str) -> ExecutionRecord | None:
+        """Load the durable outcome for an intent, if it has been recorded."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT record_json FROM execution_records WHERE intent_id=?", (intent_id,)
+            ).fetchone()
+        return ExecutionRecord.model_validate_json(row["record_json"]) if row else None
 
     @_serialized
     def append(self, event: StateEvent) -> int:
