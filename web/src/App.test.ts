@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pretty, stateFor } from "./App";
+import { pretty, stateFor, visibleScenarios } from "./logic";
 
 describe("scenario presentation", () => {
   it("does not treat network finality without a matched ledger as reconciliation", () => {
@@ -20,5 +20,17 @@ describe("scenario presentation", () => {
   });
   it("formats scenario identifiers for evidence lists", () => {
     expect(pretty("settlement-divergence")).toBe("Settlement Divergence");
+  });
+  it("keeps search and state filters inside the Operations view", () => {
+    const data = [
+      { scenario: "institutional-asset-transfer" },
+      { scenario: "beneficiary-substitution" },
+    ] as never[];
+    expect(visibleScenarios(data, "Overview", "beneficiary", "Exception")).toBe(
+      data,
+    );
+    expect(
+      visibleScenarios(data, "Operations", "beneficiary", "All states"),
+    ).toHaveLength(1);
   });
 });

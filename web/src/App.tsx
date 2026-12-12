@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-
-type Scenario = {
-  scenario: string;
-  intent_id: string;
-  decision: string;
-  assurance_outcome: string;
-  execution_status: string;
-  network_finality: boolean;
-  reconciliation_status: string;
-  institutional_settlement: boolean;
-  evidence_integrity: string;
-  assurance_reason_codes: string[];
-  evidence_bundle: Record<string, any>;
-};
+import {
+  amounts,
+  counterparties,
+  displayNames,
+  names,
+  pretty,
+  stateFor,
+  visibleScenarios,
+} from "./logic";
+import type { Scenario, View } from "./logic";
 type Draft = {
   id: string;
   name: string;
@@ -21,45 +17,6 @@ type Draft = {
   counterparty: string;
   createdAt: string;
 };
-type View = "Overview" | "Operations" | "Evidence" | "Policies";
-const names = [
-  "institutional-asset-transfer",
-  "agentic-payment",
-  "settlement-divergence",
-  "beneficiary-substitution",
-  "pqc-downgrade",
-  "infrastructure-failure",
-  "resource-action-authority",
-];
-const pretty = (v: string) =>
-  v.replaceAll("-", " ").replace(/\b\w/g, (x) => x.toUpperCase());
-const displayNames: Record<string, string> = {
-  "institutional-asset-transfer": "Treasury settlement",
-  "agentic-payment": "Agentic payment",
-  "settlement-divergence": "Tokenized bond delivery",
-  "beneficiary-substitution": "Liquidity transfer",
-  "pqc-downgrade": "Cryptographic downgrade",
-  "infrastructure-failure": "Infrastructure recovery",
-  "resource-action-authority": "Resource access check",
-};
-const counterparties = [
-  "Northstar Bank",
-  "Meridian Custody",
-  "Atlas Markets",
-  "Cedar Trust",
-  "Orion Infrastructure",
-  "Harbor Ledger",
-  "Aster Protocol",
-];
-const amounts = [
-  "EUR 2.4m",
-  "EUR 850k",
-  "EUR 1.1m",
-  "EUR 620k",
-  "EUR 3.0m",
-  "EUR 410k",
-  "EUR 75k",
-];
 function loadDrafts(): Draft[] {
   try {
     const value = localStorage.getItem("continuity-local-drafts");
@@ -131,13 +88,6 @@ function Arrow({ up = false }: { up?: boolean }) {
     </svg>
   );
 }
-function stateFor(s: Scenario) {
-  if (s.assurance_outcome === "GO" && s.reconciliation_status === "MATCHED")
-    return "Reconciled";
-  if (s.assurance_outcome === "NO_GO") return "Blocked";
-  if (s.assurance_outcome === "ABSTAIN") return "Exception";
-  return "Evidence pending";
-}
 function App() {
   const [data, setData] = useState<Scenario[]>([]),
     [view, setView] = useState<View>("Overview"),
@@ -170,19 +120,7 @@ function App() {
     }),
     [data],
   );
-  const visible = data
-    .filter((s) =>
-      (
-        displayNames[s.scenario] +
-        " " +
-        s.scenario +
-        " " +
-        counterparties[names.indexOf(s.scenario)]
-      )
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-    )
-    .filter((s) => filter === "All states" || stateFor(s) === filter);
+  const visible = visibleScenarios(data, view, query, filter);
   const download = (s: Scenario) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
@@ -783,5 +721,4 @@ function Lifecycle({ selected: s }: { selected?: Scenario }) {
     </section>
   );
 }
-export { stateFor, pretty };
 export default App;
