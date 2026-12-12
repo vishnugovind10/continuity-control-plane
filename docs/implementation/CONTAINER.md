@@ -43,9 +43,21 @@ The image runs as UID 10001. Compose enables a read-only root filesystem,
 drops Linux capabilities, blocks privilege escalation, limits writable
 temporary storage, and publishes no network port beyond local loopback. The
 health check uses `/ready`, which verifies authentication/key configuration
-and SQLite initialization. The API still uses the fixture execution adapter
-unless an embedding host explicitly injects an operational adapter; the stock
-container does not load provider integrations from environment variables.
+and SQLite initialization. The container can configure the existing
+tenant-bound operational snapshot and ledger HTTP readers with these paired
+environment variables:
+
+| Source | Endpoint | Service token |
+| --- | --- | --- |
+| Operational snapshot | `CONTINUITY_SNAPSHOT_ENDPOINT` | `CONTINUITY_SNAPSHOT_SERVICE_TOKEN` |
+| Institutional ledger | `CONTINUITY_LEDGER_ENDPOINT` | `CONTINUITY_LEDGER_SERVICE_TOKEN` |
+
+Both endpoints must use HTTPS outside loopback development. Snapshot responses
+are checked against `CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY`; both adapters bind
+responses to the authenticated tenant, principal and intent. Ledger access
+requires a configured snapshot source so reconciliation also loads operational
+observations. The stock container still uses the fixture execution adapter and
+does not configure provider execution or recovery evidence verification.
 
 This is an integration and deployment reference, not an approved production
 execution service. A production host still needs institutional identity and

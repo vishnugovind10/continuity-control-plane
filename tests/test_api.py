@@ -16,6 +16,8 @@ from jwt import PyJWKClient
 
 from continuity.adapters import (
     HttpJsonExecutionAdapter,
+    HttpJsonInstitutionalLedgerReader,
+    HttpJsonOperationalSnapshotProvider,
     sign_recovery_evidence_statement,
     verify_recovery_evidence_verification,
 )
@@ -114,6 +116,98 @@ def test_unconfigured_api_fails_closed(tmp_path, monkeypatch) -> None:
         assert client.get("/ready").status_code == 503
         response = client.get("/v1/scenarios", headers=_authorization())
         assert response.status_code == 503
+
+
+def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypatch) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    public_key_hex = key.public_key().public_bytes_raw().hex()
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps(
+            {
+                "local-operator": {
+                    "token": FULL_TOKEN,
+                    "tenant_id": "institution-a",
+                    "scopes": ["evaluate", "reconcile"],
+                }
+            }
+        ),
+    )
+    monkeypatch.setenv("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", public_key_hex)
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "environment-api.sqlite3"))
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "snapshot-service-token")
+    monkeypatch.setenv("CONTINUITY_LEDGER_ENDPOINT", "https://ledger.example/entry")
+    monkeypatch.setenv("CONTINUITY_LEDGER_SERVICE_TOKEN", "ledger-service-token")
+
+    app = create_app()
+    with TestClient(app) as client:
+        response = client.get("/ready")
+        assert response.status_code == 200
+        assert response.json()["snapshot_provider"] == "injected"
+        service = app.state.api_service
+        assert isinstance(
+            service.operational_snapshot_provider, HttpJsonOperationalSnapshotProvider
+        )
+        assert isinstance(
+            service.institutional_ledger_entry_provider.__self__,
+            HttpJsonInstitutionalLedgerReader,
+        )
+
+
+@pytest.mark.parametrize(
+    ("endpoint_name", "token_name", "endpoint_value", "token_value"),
+    (
+        (
+            "CONTINUITY_SNAPSHOT_ENDPOINT",
+            "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
+            "https://authority.example/snapshot",
+            "",
+        ),
+        (
+            "CONTINUITY_LEDGER_ENDPOINT",
+            "CONTINUITY_LEDGER_SERVICE_TOKEN",
+            "https://ledger.example/entry",
+            "ledger-service-token",
+        ),
+    ),
+)
+def test_environment_api_rejects_incomplete_http_source_settings(
+    tmp_path, monkeypatch, endpoint_name, token_name, endpoint_value, token_value
+) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_SNAPSHOT_ENDPOINT",
+        "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
+        "CONTINUITY_LEDGER_ENDPOINT",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps({"local-operator": {"token": FULL_TOKEN, "scopes": ["evaluate"]}}),
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        key.public_key().public_bytes_raw().hex(),
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "incomplete-api.sqlite3"))
+    monkeypatch.setenv(endpoint_name, endpoint_value)
+    monkeypatch.setenv(token_name, token_value)
+
+    with TestClient(create_app()) as client:
+        assert client.get("/ready").status_code == 503
 
 
 def test_api_rejects_oversized_bodies_before_authentication(tmp_path) -> None:

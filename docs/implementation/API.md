@@ -115,6 +115,16 @@ the provider, those signed mandate fields are required. The provider is called
 at both authorization checkpoints during execution, so the provider must apply
 its own consistency and freshness rules.
 
+The stock environment-based host can configure the HTTP snapshot reader with
+`CONTINUITY_SNAPSHOT_ENDPOINT` and `CONTINUITY_SNAPSHOT_SERVICE_TOKEN`. The
+existing `CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY` is also used as the pinned
+response key. Configure `CONTINUITY_LEDGER_ENDPOINT` together with
+`CONTINUITY_LEDGER_SERVICE_TOKEN` to enable source-backed reconciliation; both
+ledger settings must be paired, and a snapshot source is required. The
+containerized reference host passes these settings through from `.env`. These
+reader settings do not configure an execution adapter or recovery evidence
+verifier.
+
 For an HTTP-backed source, `continuity.adapters.HttpJsonOperationalSnapshotProvider`
 posts the authenticated principal, tenant, intent and canonical intent digest to
 an operator-owned HTTPS endpoint. The response must echo those identity and

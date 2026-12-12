@@ -24,6 +24,10 @@ from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
 from pydantic import Field
 
+from continuity.adapters import (
+    HttpJsonInstitutionalLedgerReader,
+    HttpJsonOperationalSnapshotProvider,
+)
 from continuity.engine import (
     assess_crypto_inventory,
     intent_digest,
@@ -445,6 +449,23 @@ def _service_from_environment() -> ApiService:
         )
     if oidc_configured and (not all(oidc_values) or raw_credentials):
         raise RuntimeError("configure either complete OIDC settings or static tokens, not both")
+    snapshot_endpoint = os.environ.get("CONTINUITY_SNAPSHOT_ENDPOINT", "")
+    snapshot_token = os.environ.get("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
+    ledger_endpoint = os.environ.get("CONTINUITY_LEDGER_ENDPOINT", "")
+    ledger_token = os.environ.get("CONTINUITY_LEDGER_SERVICE_TOKEN", "")
+    if bool(snapshot_endpoint) != bool(snapshot_token):
+        raise RuntimeError(
+            "CONTINUITY_SNAPSHOT_ENDPOINT and CONTINUITY_SNAPSHOT_SERVICE_TOKEN "
+            "must be set together"
+        )
+    if bool(ledger_endpoint) != bool(ledger_token):
+        raise RuntimeError(
+            "CONTINUITY_LEDGER_ENDPOINT and CONTINUITY_LEDGER_SERVICE_TOKEN must be set together"
+        )
+    if ledger_endpoint and not snapshot_endpoint:
+        raise RuntimeError(
+            "source-backed ledger reconciliation requires an operational snapshot source"
+        )
     try:
         configured = json.loads(raw_credentials) if raw_credentials else {}
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
@@ -463,6 +484,18 @@ def _service_from_environment() -> ApiService:
             for token_id, entry in configured.items()
         }
         public_key = bytes.fromhex(raw_public_key)
+        snapshot_provider = (
+            HttpJsonOperationalSnapshotProvider(
+                snapshot_endpoint, snapshot_token, public_key
+            )
+            if snapshot_endpoint
+            else None
+        )
+        ledger_reader = (
+            HttpJsonInstitutionalLedgerReader(ledger_endpoint, ledger_token)
+            if ledger_endpoint
+            else None
+        )
         discovery_keys = {
             tenant_id: (
                 bytes.fromhex(value)
@@ -492,6 +525,10 @@ def _service_from_environment() -> ApiService:
             trusted_discovery_keys=discovery_keys,
             jwt_authenticator=jwt_authenticator,
             allowed_tenants=allowed_tenants,
+            operational_snapshot_provider=snapshot_provider,
+            institutional_ledger_entry_provider=(
+                ledger_reader.get_entry if ledger_reader is not None else None
+            ),
         )
     except ValueError as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error

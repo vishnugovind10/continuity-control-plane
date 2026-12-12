@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Environment-based API and Compose configuration can now enable the existing tenant-bound HTTPS operational snapshot and ledger readers without custom Python host code; incomplete source settings fail readiness.
 - Added a hardened local Docker Compose reference host for the authenticated API, with persistent SQLite storage, OIDC configuration support, loopback-only binding and container build validation in CI.
 - Execution receipt, execution record, and evidence bundle schemas moved to 2.0 with normalized adapter outcomes. Legacy SQLite execution records migrate unknown provider statuses to `UNKNOWN` while retaining the raw value; regenerated signed scenarios and Vercel fixtures.
 - Added durable maker-checker requests for execution recovery and settlement, with self-approval and stale-state rejection. Approvals now require a fresh, request-bound result from an injected institutional evidence verifier; the verification provenance is retained in the hash-chained lifecycle event. The static workspace identifies the verifier/API integration boundary.
