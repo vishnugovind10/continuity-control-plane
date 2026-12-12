@@ -42,6 +42,27 @@ provisioned tenant. Retain the returned sequences, hashes and capture time in
 the institution's independently controlled audit store; do not write the
 anchor back into the API database.
 
+The repository CLI can poll the API and keep an independently mounted
+SQLite archive. Run it from the institution's anchoring host, with the archive
+path on storage outside the API host and its volume:
+
+```powershell
+$env:CONTINUITY_AUDIT_API_URL = "https://continuity-api.institution.example"
+$env:CONTINUITY_AUDIT_API_TOKEN = "<credential-with-audit:anchor-scope>"
+$env:CONTINUITY_AUDIT_ARCHIVE = "X:\InstitutionAudit\continuity-checkpoints.sqlite3"
+continuity anchor-checkpoint
+continuity verify-checkpoint-archive --archive $env:CONTINUITY_AUDIT_ARCHIVE
+```
+
+Schedule `continuity anchor-checkpoint` with the institution's task scheduler
+or job runner. Unchanged heads are skipped; decreasing sequences, changed heads
+without sequence advances, invalid chains and modified existing archive records
+fail closed. The archive is hash-chained and tamper-evident, not immutable
+against its storage administrator. Apply the institution's retention controls
+and back up the archive independently. `CONTINUITY_AUDIT_API_URL` and
+`CONTINUITY_AUDIT_API_TOKEN` are required; the token is read from the
+environment and is not stored in the archive.
+
 Use the SQLite online-backup command to create a checked snapshot inside the
 mounted volume:
 

@@ -12,6 +12,12 @@ from pathlib import Path
 import typer
 
 from continuity.adapters import verify_recovery_evidence_verification
+from continuity.anchoring import (
+    CheckpointError,
+    archive_checkpoint,
+    fetch_checkpoint,
+    verify_checkpoint_archive,
+)
 from continuity.engine import (
     assess_crypto_inventory,
     evaluate,
@@ -40,6 +46,53 @@ from continuity.state import (
 )
 
 app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine")
+
+
+@app.command("anchor-checkpoint")
+def anchor_checkpoint(
+    api_url: str | None = typer.Option(None, "--api-url", envvar="CONTINUITY_AUDIT_API_URL"),
+    token: str | None = typer.Option(
+        None, "--token", envvar="CONTINUITY_AUDIT_API_TOKEN", show_default=False
+    ),
+    archive: Path = typer.Option(
+        Path("audit-checkpoints.sqlite3"), "--archive", envvar="CONTINUITY_AUDIT_ARCHIVE"
+    ),
+) -> None:
+    """Fetch one verified API checkpoint into a separate append-only archive."""
+    if not api_url or not token:
+        raise typer.BadParameter(
+            "set CONTINUITY_AUDIT_API_URL and CONTINUITY_AUDIT_API_TOKEN"
+        )
+    try:
+        checkpoint = fetch_checkpoint(api_url, token)
+        archived = archive_checkpoint(archive, checkpoint)
+    except (CheckpointError, OSError, sqlite3.Error) as error:
+        typer.echo(json.dumps({"archived": False, "reason": str(error)}))
+        raise typer.Exit(1) from error
+    typer.echo(
+        json.dumps(
+            {
+                "archived": archived,
+                "tenant_id": checkpoint["tenant_id"],
+                "lifecycle_sequence": checkpoint["lifecycle"]["sequence"],
+                "lifecycle_head_hash": checkpoint["lifecycle"]["head_hash"],
+                "reconciliation_sequence": checkpoint["reconciliation"]["sequence"],
+                "reconciliation_head_hash": checkpoint["reconciliation"]["head_hash"],
+            },
+            sort_keys=True,
+        )
+    )
+
+
+@app.command("verify-checkpoint-archive")
+def verify_checkpoint_archive_command(
+    archive: Path = typer.Option(Path("audit-checkpoints.sqlite3"), "--archive"),
+) -> None:
+    """Verify the append-only hash chain in an external checkpoint archive."""
+    valid = verify_checkpoint_archive(archive)
+    typer.echo(json.dumps({"valid": valid}))
+    if not valid:
+        raise typer.Exit(1)
 
 
 @app.command("list-scenarios")
