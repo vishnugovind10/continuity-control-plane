@@ -1,0 +1,560 @@
+{
+  "$defs": {
+    "ExecutionReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "2.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "execution_id": {
+          "title": "Execution Id",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExecutionStatus"
+        },
+        "provider_status": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider Status"
+        },
+        "beneficiary": {
+          "title": "Beneficiary",
+          "type": "string"
+        },
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
+        },
+        "network_finality": {
+          "title": "Network Finality",
+          "type": "boolean"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "intent_id",
+        "idempotency_key",
+        "status",
+        "beneficiary",
+        "asset",
+        "amount",
+        "network_finality",
+        "observed_at"
+      ],
+      "title": "ExecutionReceipt",
+      "type": "object"
+    },
+    "ExecutionStatus": {
+      "enum": [
+        "SUBMITTED",
+        "PENDING",
+        "PARTIAL",
+        "UNKNOWN",
+        "CONFIRMED",
+        "FAILED",
+        "REJECTED"
+      ],
+      "title": "ExecutionStatus",
+      "type": "string"
+    },
+    "InstitutionalLedgerEntry": {
+      "additionalProperties": false,
+      "description": "Versioned, source-attributed institutional ledger observation.",
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "ledger_entry_id": {
+          "minLength": 1,
+          "title": "Ledger Entry Id",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "intent_id": {
+          "minLength": 1,
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "status": {
+          "minLength": 1,
+          "title": "Status",
+          "type": "string"
+        },
+        "beneficiary": {
+          "minLength": 1,
+          "title": "Beneficiary",
+          "type": "string"
+        },
+        "asset": {
+          "minLength": 1,
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ledger_entry_id",
+        "source",
+        "intent_id",
+        "status",
+        "beneficiary",
+        "asset",
+        "amount",
+        "observed_at"
+      ],
+      "title": "InstitutionalLedgerEntry",
+      "type": "object"
+    },
+    "Intent": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "intent_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "intent_type": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Intent Type",
+          "type": "string"
+        },
+        "initiator": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Initiator",
+          "type": "string"
+        },
+        "beneficiary": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Beneficiary",
+          "type": "string"
+        },
+        "resource_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Resource Id",
+          "type": "string"
+        },
+        "action": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Action",
+          "type": "string"
+        },
+        "asset": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
+        },
+        "unit": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        },
+        "domain": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "correlation_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Correlation Id",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Evidence Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "intent_id",
+        "intent_type",
+        "initiator",
+        "beneficiary",
+        "resource_id",
+        "action",
+        "asset",
+        "amount",
+        "unit",
+        "domain",
+        "created_at",
+        "expires_at",
+        "correlation_id"
+      ],
+      "title": "Intent",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "observation_id": {
+          "minLength": 1,
+          "title": "Observation Id",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "subject": {
+          "minLength": 1,
+          "title": "Subject",
+          "type": "string"
+        },
+        "status": {
+          "minLength": 1,
+          "title": "Status",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "fresh": {
+          "default": true,
+          "title": "Fresh",
+          "type": "boolean"
+        },
+        "provenance": {
+          "minLength": 1,
+          "title": "Provenance",
+          "type": "string"
+        }
+      },
+      "required": [
+        "observation_id",
+        "source",
+        "subject",
+        "status",
+        "observed_at",
+        "provenance"
+      ],
+      "title": "Observation",
+      "type": "object"
+    },
+    "Reconciliation": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "default": "2.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "reconciliation_id": {
+          "title": "Reconciliation Id",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
+        },
+        "network_finality": {
+          "title": "Network Finality",
+          "type": "boolean"
+        },
+        "institutional_settlement": {
+          "title": "Institutional Settlement",
+          "type": "boolean"
+        },
+        "evaluated_at": {
+          "format": "date-time",
+          "title": "Evaluated At",
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/ReconciliationRules"
+        },
+        "ledger_entry_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ledger Entry Id"
+        },
+        "ledger_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ledger Source"
+        }
+      },
+      "required": [
+        "reconciliation_id",
+        "intent_id",
+        "status",
+        "reason_codes",
+        "network_finality",
+        "institutional_settlement",
+        "evaluated_at"
+      ],
+      "title": "Reconciliation",
+      "type": "object"
+    },
+    "ReconciliationRules": {
+      "additionalProperties": false,
+      "description": "Versioned decision policy for matching external execution and ledger facts.",
+      "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "rules_id": {
+          "default": "strict-ledger-settlement",
+          "minLength": 1,
+          "title": "Rules Id",
+          "type": "string"
+        },
+        "accepted_ledger_statuses": {
+          "default": [
+            "SETTLED"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Accepted Ledger Statuses",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "amount_tolerance": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": "0",
+          "title": "Amount Tolerance"
+        },
+        "require_finality": {
+          "default": true,
+          "title": "Require Finality",
+          "type": "boolean"
+        },
+        "max_ledger_age_seconds": {
+          "default": 300,
+          "exclusiveMinimum": 0,
+          "title": "Max Ledger Age Seconds",
+          "type": "integer"
+        },
+        "max_observation_age_seconds": {
+          "default": 60,
+          "exclusiveMinimum": 0,
+          "title": "Max Observation Age Seconds",
+          "type": "integer"
+        },
+        "max_clock_skew_seconds": {
+          "default": 30,
+          "minimum": 0,
+          "title": "Max Clock Skew Seconds",
+          "type": "integer"
+        },
+        "minimum_observation_sources": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Minimum Observation Sources",
+          "type": "integer"
+        }
+      },
+      "title": "ReconciliationRules",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Durable input snapshot and result for one reconciliation evaluation.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_mode": {
+      "enum": [
+        "CALLER_SUPPLIED",
+        "SOURCE_BACKED"
+      ],
+      "title": "Source Mode",
+      "type": "string"
+    },
+    "reconciled_by": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Reconciled By",
+      "type": "string"
+    },
+    "intent": {
+      "$ref": "#/$defs/Intent"
+    },
+    "execution": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionReceipt"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ledger_entry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InstitutionalLedgerEntry"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "observations": {
+      "items": {
+        "$ref": "#/$defs/Observation"
+      },
+      "title": "Observations",
+      "type": "array"
+    },
+    "result": {
+      "$ref": "#/$defs/Reconciliation"
+    }
+  },
+  "required": [
+    "source_mode",
+    "reconciled_by",
+    "intent",
+    "execution",
+    "ledger_entry",
+    "observations",
+    "result"
+  ],
+  "title": "ReconciliationRecord",
+  "type": "object"
+}

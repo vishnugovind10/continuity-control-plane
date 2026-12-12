@@ -198,6 +198,10 @@ the reconciliation route. In that mode, execution receipts come from the
 tenant's stored execution record and ledger entries come from the configured
 institutional source; observations come from the configured operational
 snapshot provider. Caller-supplied reconciliation facts are rejected.
+Every API reconciliation attempt persists its full input snapshot, result, source
+mode and actor label; the `reconcile` scope can retrieve the latest record and
+history by intent ID. See the [API guide](docs/implementation/API.md) for the
+storage boundary and endpoints.
 
 This repository does not provide production identity lifecycle management, live adapters, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The API supports local static bearer tokens or configured JWT access-token verification, credential-bound SQLite tenant files, and injectable operational-snapshot and execution-adapter interfaces. The default reference mode accepts caller-supplied economic snapshots and uses a fixture adapter; embedding services can replace these with server-side authority, economic state, and provider execution. Tenant files are an application partition, not a hardened boundary; do not expose the API as a production financial service.
 

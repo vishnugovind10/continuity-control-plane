@@ -25,6 +25,7 @@ from continuity.models import (
     ExecutionStatus,
     Intent,
     Observation,
+    ReconciliationRecord,
     RecoveryEvidenceVerification,
     RecoveryKind,
     RecoveryRequest,
@@ -261,6 +262,15 @@ class LifecycleStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS observation_subject_time "
                 "ON observations(subject, observed_at)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS reconciliation_history ("
+                "sequence INTEGER PRIMARY KEY AUTOINCREMENT, intent_id TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS reconciliation_intent_order "
+                "ON reconciliation_history(intent_id, sequence)"
             )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS crypto_inventory_current ("
@@ -1723,6 +1733,55 @@ class LifecycleStore:
                 "SELECT decision_json FROM decision_snapshots WHERE intent_id=?", (intent_id,)
             ).fetchone()
         return Decision.model_validate_json(row["decision_json"]) if row else None
+
+    @_serialized
+    def append_reconciliation(
+        self, record: ReconciliationRecord
+    ) -> int:
+        """Append the complete input snapshot and result of a reconciliation run."""
+        encoded = record.model_dump_json()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "INSERT INTO reconciliation_history(intent_id,record_json) VALUES(?,?)",
+                (record.intent.intent_id, encoded),
+            )
+            sequence = int(cursor.lastrowid)
+            connection.execute("COMMIT")
+        return sequence
+
+    @_serialized
+    def reconciliation_history(
+        self, intent_id: str, *, after_sequence: int = 0, limit: int = 50
+    ) -> tuple[tuple[int, ReconciliationRecord], ...]:
+        """Return a bounded page of durable reconciliation attempts."""
+        if after_sequence < 0 or not 1 <= limit <= 101:
+            raise ValueError("reconciliation history cursor or limit is invalid")
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT sequence,record_json FROM reconciliation_history "
+                "WHERE intent_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+                (intent_id, after_sequence, limit),
+            ).fetchall()
+        return tuple(
+            (int(row["sequence"]), ReconciliationRecord.model_validate_json(row["record_json"]))
+            for row in rows
+        )
+
+    @_serialized
+    def latest_reconciliation_record(
+        self, intent_id: str
+    ) -> tuple[int, ReconciliationRecord] | None:
+        """Read the latest durable reconciliation attempt without scanning history."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT sequence,record_json FROM reconciliation_history "
+                "WHERE intent_id=? ORDER BY sequence DESC LIMIT 1",
+                (intent_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return int(row["sequence"]), ReconciliationRecord.model_validate_json(row["record_json"])
 
     @_serialized
     def submit_observation(self, observation: Observation) -> bool:

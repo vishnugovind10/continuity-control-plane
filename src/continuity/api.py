@@ -18,7 +18,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
@@ -55,6 +55,7 @@ from continuity.models import (
     Mandate,
     Observation,
     Reconciliation,
+    ReconciliationRecord,
     ReconciliationRules,
     RecoveryEvidenceVerification,
     RecoveryKind,
@@ -1120,7 +1121,7 @@ def create_app(
             observations = service.store.observations(
                 subjects=(payload.intent.resource_id, payload.intent.domain)
             )
-        return reconcile_ledger(
+        result = reconcile_ledger(
             payload.intent,
             execution,
             ledger_entry,
@@ -1128,6 +1129,61 @@ def create_app(
             now=service.clock(),
             rules=payload.rules,
         )
+        record = ReconciliationRecord(
+            source_mode=(
+                "SOURCE_BACKED"
+                if service.institutional_ledger_entry_provider is not None
+                else "CALLER_SUPPLIED"
+            ),
+            reconciled_by=service.actor_id or "unknown",
+            intent=payload.intent,
+            execution=execution,
+            ledger_entry=ledger_entry,
+            observations=observations,
+            result=result,
+        )
+        service.store.append_reconciliation(record)
+        return result
+
+    @api.get("/v1/reconciliations/{intent_id}")
+    def retrieve_latest_reconciliation(
+        intent_id: str,
+        service: ApiService = Depends(require_scope("reconcile")),
+    ) -> dict[str, object]:
+        latest = service.store.latest_reconciliation_record(intent_id)
+        if latest is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="reconciliation record not found",
+            )
+        sequence, record = latest
+        return {"sequence": sequence, "record": record.model_dump(mode="json")}
+
+    @api.get("/v1/reconciliations/{intent_id}/history")
+    def retrieve_reconciliation_history(
+        intent_id: str,
+        after_sequence: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=100),
+        service: ApiService = Depends(require_scope("reconcile")),
+    ) -> dict[str, object]:
+        if service.store.latest_reconciliation_record(intent_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="reconciliation record not found",
+            )
+        history = service.store.reconciliation_history(
+            intent_id, after_sequence=after_sequence, limit=limit + 1
+        )
+        has_more = len(history) > limit
+        history = history[:limit]
+        return {
+            "records": [
+                {"sequence": sequence, "record": record.model_dump(mode="json")}
+                for sequence, record in history
+            ],
+            "next_after_sequence": history[-1][0] if history else after_sequence,
+            "has_more": has_more,
+        }
 
     @api.get("/v1/evidence/{bundle_id}")
     def retrieve_evidence(

@@ -182,6 +182,18 @@ bindings are checked before reconciliation. HTTPS, a fixed server-side
 endpoint, bounded response size and disabled redirects apply; the embedding
 institution must still authenticate and authorize the underlying ledger source.
 
+Every reconciliation response is also appended to the tenant's SQLite
+`reconciliation_history` with its complete intent, execution receipt, ledger
+entry, observations, rules snapshot, source mode and authenticated actor label.
+Retrieve the latest record at `GET /v1/reconciliations/{intent_id}` or all
+attempts at `GET /v1/reconciliations/{intent_id}/history`; both require the
+`reconcile` scope. History supports `after_sequence` and `limit` query
+parameters; the response includes a continuation cursor and `has_more` flag.
+The append sequence records evaluation order. These records
+are durable audit inputs for reproduction, but they are not part of the
+lifecycle event hash chain and are not tamper-proof against direct database
+administrators.
+
 The standard recovery workflow separates request and review permissions.
 Execution requests accept only `EXECUTED` or `FAILED`; settlement requests
 propose `SETTLED`. Both require evidence references and the original idempotency

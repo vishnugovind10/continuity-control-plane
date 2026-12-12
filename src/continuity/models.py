@@ -624,6 +624,31 @@ class Reconciliation(StrictModel):
     ledger_source: str | None = None
 
 
+class ReconciliationRecord(StrictModel):
+    """Durable input snapshot and result for one reconciliation evaluation."""
+
+    schema_version: str = "1.0"
+    source_mode: Literal["CALLER_SUPPLIED", "SOURCE_BACKED"]
+    reconciled_by: str = Field(min_length=1, max_length=256)
+    intent: Intent
+    execution: ExecutionReceipt | None
+    ledger_entry: InstitutionalLedgerEntry | None
+    observations: tuple[Observation, ...]
+    result: Reconciliation
+
+    @model_validator(mode="after")
+    def validate_reconciliation_bindings(self) -> ReconciliationRecord:
+        if self.schema_version != "1.0":
+            raise ValueError("unsupported reconciliation record schema_version")
+        if self.result.intent_id != self.intent.intent_id:
+            raise ValueError("reconciliation result must reference the recorded intent")
+        if self.execution is not None and self.execution.intent_id != self.intent.intent_id:
+            raise ValueError("execution receipt must reference the recorded intent")
+        if self.ledger_entry is not None and self.ledger_entry.intent_id != self.intent.intent_id:
+            raise ValueError("ledger entry must reference the recorded intent")
+        return self
+
+
 class EvidenceBundle(StrictModel):
     schema_version: str = "2.0"
     bundle_id: str

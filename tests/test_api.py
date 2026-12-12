@@ -2028,6 +2028,17 @@ def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) ->
             },
             headers=_authorization(token),
         )
+        latest_record = client.get(
+            f"/v1/reconciliations/{intent.intent_id}", headers=_authorization(token)
+        )
+        reconciliation_history = client.get(
+            f"/v1/reconciliations/{intent.intent_id}/history",
+            headers=_authorization(token),
+        )
+        empty_reconciliation_page = client.get(
+            f"/v1/reconciliations/{intent.intent_id}/history?after_sequence=999",
+            headers=_authorization(token),
+        )
         modified_intent = intent.model_copy(update={"action": "substituted-action"})
         mismatched_intent = client.post(
             "/v1/reconciliations",
@@ -2042,6 +2053,22 @@ def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) ->
     assert reconciled.status_code == 200
     assert reconciled.json()["status"] == "MATCHED"
     assert reconciled.json()["ledger_source"] == "institution-ledger-adapter"
+    assert latest_record.status_code == 200
+    stored = latest_record.json()["record"]
+    assert stored["source_mode"] == "SOURCE_BACKED"
+    assert stored["reconciled_by"] == "ledger-operator"
+    assert stored["execution"]["intent_id"] == intent.intent_id
+    assert stored["ledger_entry"]["source"] == "institution-ledger-adapter"
+    assert stored["observations"][0]["source"] == "independent-infrastructure-observer"
+    assert reconciliation_history.status_code == 200
+    assert len(reconciliation_history.json()["records"]) == 1
+    assert reconciliation_history.json()["has_more"] is False
+    assert reconciliation_history.json()["next_after_sequence"] == (
+        reconciliation_history.json()["records"][0]["sequence"]
+    )
+    assert empty_reconciliation_page.status_code == 200
+    assert empty_reconciliation_page.json()["records"] == []
+    assert empty_reconciliation_page.json()["has_more"] is False
     assert mismatched_intent.status_code == 409
     assert provider_calls == [
         ("institution-ledger", "ledger-operator", intent.intent_id)
@@ -2051,3 +2078,11 @@ def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) ->
         ("institution-ledger", "ledger-operator", intent.intent_id),
         ("institution-ledger", "ledger-operator", intent.intent_id),
     ]
+    tenant_database_path = app.state.api_service.tenant_stores["institution-ledger"].path
+    reopened_store = LifecycleStore(tenant_database_path)
+    try:
+        persisted_history = reopened_store.reconciliation_history(intent.intent_id)
+        assert len(persisted_history) == 1
+        assert persisted_history[0][1].result.status == "MATCHED"
+    finally:
+        reopened_store.close()

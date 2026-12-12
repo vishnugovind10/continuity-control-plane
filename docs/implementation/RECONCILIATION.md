@@ -57,3 +57,8 @@ timestamp. New integrations should use `reconcile_from_ledger()` or
 `reconcile_ledger()` directly. The reconciliation contract is schema version
 2.0 because a source-attributed ledger record and explicit rule snapshot are
 now required to support a matched institutional settlement claim.
+
+The authenticated API also stores each complete reconciliation input snapshot
+and result in a per-tenant SQLite history table and exposes scoped latest/history
+routes with a sequence cursor and bounded page size. That table is durable for audit and replay, but remains mutable by a
+database administrator and is not included in the lifecycle hash chain.

@@ -32,6 +32,8 @@ Implemented: cryptographic discovery trust keys are scoped to a provisioned tena
 
 Implemented: authenticated API reconciliation can use `HttpJsonInstitutionalLedgerReader`, the tenant's stored execution receipt, and observations from the institution-owned operational snapshot provider. The route rejects caller-submitted execution/ledger facts in this mode, binds the submitted intent to the stored execution digest, and binds ledger responses to tenant, principal and intent. This generic transport still requires institution-operated source services and deployment controls.
 
+Implemented: every API reconciliation appends its complete input snapshot, source mode, actor label and result to the tenant's SQLite reconciliation history. Latest and historical records can be retrieved through scoped API routes. This history is durable but is not externally anchored or part of the lifecycle hash chain.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
