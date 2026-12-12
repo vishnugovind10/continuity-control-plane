@@ -49,6 +49,7 @@ environment variables:
 
 | Source | Endpoint | Service token |
 | --- | --- | --- |
+| Execution provider | `CONTINUITY_EXECUTION_ENDPOINT` | `CONTINUITY_EXECUTION_SERVICE_TOKEN` |
 | Operational snapshot | `CONTINUITY_SNAPSHOT_ENDPOINT` | `CONTINUITY_SNAPSHOT_SERVICE_TOKEN` |
 | Institutional ledger | `CONTINUITY_LEDGER_ENDPOINT` | `CONTINUITY_LEDGER_SERVICE_TOKEN` |
 | Recovery evidence | `CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT` | `CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN` |
@@ -57,9 +58,13 @@ All configured endpoints must use HTTPS outside loopback development. Snapshot r
 are checked against `CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY`; both adapters bind
 responses to the authenticated tenant, principal and intent. Ledger access
 requires a configured snapshot source so reconciliation also loads operational
-observations. The stock container still uses the fixture execution adapter and
-does not configure provider execution. Recovery evidence also requires trusted
-Ed25519 public keys in `CONTINUITY_RECOVERY_EVIDENCE_KEYS`, scoped by tenant;
+observations. Provider execution remains fixture-only unless both execution
+settings are configured; opt-in execution also requires an operational
+snapshot source and applies the unknown-outcome/no-redispatch behavior described
+in the API guide. Because the adapter request does not carry a tenant ID, the
+environment host rejects opt-in execution when multiple tenants are provisioned;
+run a separately configured host per tenant. Recovery evidence also requires
+trusted Ed25519 public keys in `CONTINUITY_RECOVERY_EVIDENCE_KEYS`, scoped by tenant;
 the default minimum quorum is two distinct source keys per evidence reference.
 The source service must return signed statements in the documented response
 envelope; a TLS response alone does not satisfy recovery evidence verification.

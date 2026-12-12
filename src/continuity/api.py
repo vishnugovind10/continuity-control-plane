@@ -25,6 +25,7 @@ from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKC
 from pydantic import Field
 
 from continuity.adapters import (
+    HttpJsonExecutionAdapter,
     HttpJsonInstitutionalLedgerReader,
     HttpJsonOperationalSnapshotProvider,
     HttpJsonRecoveryEvidenceReader,
@@ -453,6 +454,8 @@ def _service_from_environment() -> ApiService:
         raise RuntimeError("configure either complete OIDC settings or static tokens, not both")
     snapshot_endpoint = os.environ.get("CONTINUITY_SNAPSHOT_ENDPOINT", "")
     snapshot_token = os.environ.get("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
+    execution_endpoint = os.environ.get("CONTINUITY_EXECUTION_ENDPOINT", "")
+    execution_token = os.environ.get("CONTINUITY_EXECUTION_SERVICE_TOKEN", "")
     ledger_endpoint = os.environ.get("CONTINUITY_LEDGER_ENDPOINT", "")
     ledger_token = os.environ.get("CONTINUITY_LEDGER_SERVICE_TOKEN", "")
     recovery_endpoint = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT", "")
@@ -466,6 +469,13 @@ def _service_from_environment() -> ApiService:
             "CONTINUITY_SNAPSHOT_ENDPOINT and CONTINUITY_SNAPSHOT_SERVICE_TOKEN "
             "must be set together"
         )
+    if bool(execution_endpoint) != bool(execution_token):
+        raise RuntimeError(
+            "CONTINUITY_EXECUTION_ENDPOINT and CONTINUITY_EXECUTION_SERVICE_TOKEN "
+            "must be set together"
+        )
+    if execution_endpoint and not snapshot_endpoint:
+        raise RuntimeError("provider execution requires an operational snapshot source")
     if bool(ledger_endpoint) != bool(ledger_token):
         raise RuntimeError(
             "CONTINUITY_LEDGER_ENDPOINT and CONTINUITY_LEDGER_SERVICE_TOKEN must be set together"
@@ -501,6 +511,10 @@ def _service_from_environment() -> ApiService:
         provisioned_tenants = allowed_tenants or frozenset(
             credential.tenant_id for credential in credentials.values()
         )
+        if execution_endpoint and len(provisioned_tenants) != 1:
+            raise ValueError(
+                "environment-based provider execution requires a single provisioned tenant"
+            )
         public_key = bytes.fromhex(raw_public_key)
         recovery_minimum_sources = int(recovery_minimum_sources_raw)
         if not 1 <= recovery_minimum_sources <= 64:
@@ -539,6 +553,11 @@ def _service_from_environment() -> ApiService:
                 snapshot_endpoint, snapshot_token, public_key
             )
             if snapshot_endpoint
+            else None
+        )
+        execution_adapter = (
+            HttpJsonExecutionAdapter(execution_endpoint, execution_token)
+            if execution_endpoint
             else None
         )
         ledger_reader = (
@@ -592,6 +611,7 @@ def _service_from_environment() -> ApiService:
             jwt_authenticator=jwt_authenticator,
             allowed_tenants=allowed_tenants,
             operational_snapshot_provider=snapshot_provider,
+            execution_adapter=execution_adapter,
             institutional_ledger_entry_provider=(
                 ledger_reader.get_entry if ledger_reader is not None else None
             ),

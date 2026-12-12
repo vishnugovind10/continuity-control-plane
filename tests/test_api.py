@@ -129,6 +129,8 @@ def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypa
         "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
         "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
         "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
+        "CONTINUITY_EXECUTION_ENDPOINT",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -147,6 +149,8 @@ def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypa
     )
     monkeypatch.setenv("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", public_key_hex)
     monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "environment-api.sqlite3"))
+    monkeypatch.setenv("CONTINUITY_EXECUTION_ENDPOINT", "https://provider.example/execute")
+    monkeypatch.setenv("CONTINUITY_EXECUTION_SERVICE_TOKEN", "execution-service-token")
     monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
     monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "snapshot-service-token")
     monkeypatch.setenv("CONTINUITY_LEDGER_ENDPOINT", "https://ledger.example/entry")
@@ -161,6 +165,7 @@ def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypa
         assert isinstance(
             service.operational_snapshot_provider, HttpJsonOperationalSnapshotProvider
         )
+        assert isinstance(service.adapter, HttpJsonExecutionAdapter)
         assert isinstance(
             service.institutional_ledger_entry_provider.__self__,
             HttpJsonInstitutionalLedgerReader,
@@ -179,6 +184,8 @@ def test_environment_api_configures_tenant_scoped_recovery_verifier(
         "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
         "CONTINUITY_LEDGER_ENDPOINT",
         "CONTINUITY_LEDGER_SERVICE_TOKEN",
+        "CONTINUITY_EXECUTION_ENDPOINT",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     mandate_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -280,10 +287,52 @@ def test_environment_api_rejects_recovery_reader_without_trusted_source_keys(
             "https://ledger.example/entry",
             "ledger-service-token",
         ),
+        (
+            "CONTINUITY_EXECUTION_ENDPOINT",
+            "CONTINUITY_EXECUTION_SERVICE_TOKEN",
+            "https://provider.example/execute",
+            "",
+        ),
     ),
 )
 def test_environment_api_rejects_incomplete_http_source_settings(
     tmp_path, monkeypatch, endpoint_name, token_name, endpoint_value, token_value
+) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_SNAPSHOT_ENDPOINT",
+        "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
+        "CONTINUITY_LEDGER_ENDPOINT",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
+        "CONTINUITY_EXECUTION_ENDPOINT",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps({"local-operator": {"token": FULL_TOKEN, "scopes": ["evaluate"]}}),
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        key.public_key().public_bytes_raw().hex(),
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "incomplete-api.sqlite3"))
+    monkeypatch.setenv(endpoint_name, endpoint_value)
+    monkeypatch.setenv(token_name, token_value)
+
+    with TestClient(create_app()) as client:
+        assert client.get("/ready").status_code == 503
+
+
+def test_environment_api_requires_snapshot_source_for_provider_execution(
+    tmp_path, monkeypatch
 ) -> None:
     for name in (
         "CONTINUITY_OIDC_ISSUER",
@@ -302,15 +351,60 @@ def test_environment_api_rejects_incomplete_http_source_settings(
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
     monkeypatch.setenv(
         "CONTINUITY_API_TOKENS",
-        json.dumps({"local-operator": {"token": FULL_TOKEN, "scopes": ["evaluate"]}}),
+        json.dumps({"local-operator": {"token": FULL_TOKEN, "scopes": ["execute"]}}),
     )
     monkeypatch.setenv(
-        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
-        key.public_key().public_bytes_raw().hex(),
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", key.public_key().public_bytes_raw().hex()
     )
-    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "incomplete-api.sqlite3"))
-    monkeypatch.setenv(endpoint_name, endpoint_value)
-    monkeypatch.setenv(token_name, token_value)
+    monkeypatch.setenv(
+        "CONTINUITY_API_DATABASE", str(tmp_path / "execution-without-snapshot.sqlite3")
+    )
+    monkeypatch.setenv("CONTINUITY_EXECUTION_ENDPOINT", "https://provider.example/execute")
+    monkeypatch.setenv("CONTINUITY_EXECUTION_SERVICE_TOKEN", "execution-service-token")
+
+    with TestClient(create_app()) as client:
+        assert client.get("/ready").status_code == 503
+
+
+def test_environment_api_rejects_shared_execution_adapter_for_multiple_tenants(
+    tmp_path, monkeypatch
+) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps(
+            {
+                "tenant-a-operator": {
+                    "token": FULL_TOKEN,
+                    "tenant_id": "tenant-a",
+                    "scopes": ["execute"],
+                },
+                "tenant-b-operator": {
+                    "token": "second-local-token-with-more-than-32-characters",
+                    "tenant_id": "tenant-b",
+                    "scopes": ["execute"],
+                },
+            }
+        ),
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", key.public_key().public_bytes_raw().hex()
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "shared-execution.sqlite3"))
+    monkeypatch.setenv("CONTINUITY_EXECUTION_ENDPOINT", "https://provider.example/execute")
+    monkeypatch.setenv("CONTINUITY_EXECUTION_SERVICE_TOKEN", "execution-service-token")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "snapshot-service-token")
 
     with TestClient(create_app()) as client:
         assert client.get("/ready").status_code == 503

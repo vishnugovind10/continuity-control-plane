@@ -122,8 +122,23 @@ response key. Configure `CONTINUITY_LEDGER_ENDPOINT` together with
 `CONTINUITY_LEDGER_SERVICE_TOKEN` to enable source-backed reconciliation; both
 ledger settings must be paired, and a snapshot source is required. The
 containerized reference host passes these settings through from `.env`. These
-reader settings do not configure an execution adapter or recovery evidence
-verifier.
+Snapshot and ledger settings do not configure provider execution; recovery
+evidence uses the separate settings below.
+
+Provider execution is an explicit opt-in. Set
+`CONTINUITY_EXECUTION_ENDPOINT` and `CONTINUITY_EXECUTION_SERVICE_TOKEN`
+together, and configure the operational snapshot source as well. The host then
+uses `HttpJsonExecutionAdapter` instead of `FixtureAdapter`. It sends the typed
+intent and idempotency key in the request body and `Idempotency-Key` header.
+The provider must return an `ExecutionReceipt`, honor identical replays with
+the same receipt, and reject key reuse for changed intent data. Redirects and
+automatic retries are disabled. A timeout, HTTP error, or malformed receipt is
+recorded as `EXECUTION_UNKNOWN`; Continuity will not redispatch the request.
+This generic adapter is a transport contract, not a verified integration with
+any specific custody, payment or network provider. Leave the endpoint unset to
+keep fixture-only execution. Because this wire adapter does not send a tenant
+identifier, environment-based provider execution is rejected when more than
+one tenant is provisioned; deploy one configured execution host per tenant.
 
 Recovery approvals can also be enabled in the stock host by setting
 `CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT`,
@@ -254,10 +269,11 @@ transition with one operator and should be granted only under a local emergency
 policy. Neither workflow retries execution.
 
 The `continuity.api:app` environment factory supports authentication, local
-SQLite settings, and optional source-backed snapshot, ledger and signed
-recovery evidence readers. Provider execution remains fixture-only through
-that factory. Do not replace the verifier with a request-body boolean or a
-self-reported source status.
+SQLite settings, optional source-backed snapshot, ledger and signed recovery
+evidence readers, and explicit opt-in HTTP provider execution for a single
+provisioned tenant. Provider execution otherwise remains fixture-only. Do not
+replace the verifier with a request-body boolean or a self-reported source
+status.
 
 ### Signed recovery evidence adapter
 
