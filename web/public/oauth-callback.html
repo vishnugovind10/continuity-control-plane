@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Returning to Continuity</title>
+  </head>
+  <body>
+    <main>
+      <h1>Returning to Continuity</h1>
+      <p id="status">Completing sign-in…</p>
+    </main>
+    <script>
+      const query = new URLSearchParams(window.location.search);
+      const result = {
+        type: "continuity-oidc-callback",
+        code: query.get("code") || undefined,
+        state: query.get("state") || undefined,
+        error: query.get("error") || undefined,
+      };
+      window.history.replaceState(null, "", window.location.pathname);
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(result, window.location.origin);
+        document.getElementById("status").textContent =
+          "Sign-in response received. Returning to the workspace…";
+      } else {
+        document.getElementById("status").textContent =
+          "No Continuity sign-in window was found. Return to the workspace and try again.";
+      }
+    </script>
+  </body>
+</html>

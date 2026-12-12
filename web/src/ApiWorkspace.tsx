@@ -1,7 +1,17 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { checkApiReadiness, evaluateIntent } from "./apiClient";
+import {
+  checkApiReadiness,
+  evaluateIntent,
+  normalizeApiBaseUrl,
+} from "./apiClient";
 import type { ApiReadiness } from "./apiClient";
+import {
+  clearPendingOidcAuthorization,
+  exchangeOidcAuthorizationCode,
+  prepareOidcAuthorization,
+} from "./oidc";
+import type { OidcCallbackMessage } from "./oidc";
 
 const exampleRequest = {
   intent: {
@@ -24,7 +34,12 @@ const exampleRequest = {
 
 export default function ApiWorkspace() {
   const [apiUrl, setApiUrl] = useState("");
+  const [issuer, setIssuer] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [resource, setResource] = useState("");
+  const [scopes, setScopes] = useState("openid evaluate");
   const [token, setToken] = useState("");
+  const [identityStatus, setIdentityStatus] = useState("");
   const [requestJson, setRequestJson] = useState(
     JSON.stringify(exampleRequest, null, 2),
   );
@@ -32,6 +47,77 @@ export default function ApiWorkspace() {
   const [result, setResult] = useState<unknown>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const popupRef = useRef<Window | null>(null);
+  const popupMonitorRef = useRef<number | null>(null);
+  const apiUrlRef = useRef(apiUrl);
+  const signInApiOriginRef = useRef("");
+
+  const stopPopupMonitor = () => {
+    if (popupMonitorRef.current !== null) {
+      window.clearInterval(popupMonitorRef.current);
+      popupMonitorRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.origin !== window.location.origin || event.source !== popupRef.current) {
+        return;
+      }
+      const message = event.data as Partial<OidcCallbackMessage> | null;
+      if (
+        !message ||
+        message.type !== "continuity-oidc-callback" ||
+        (message.code !== undefined && typeof message.code !== "string") ||
+        (message.state !== undefined && typeof message.state !== "string") ||
+        (message.error !== undefined && typeof message.error !== "string")
+      ) {
+        return;
+      }
+      stopPopupMonitor();
+      popupRef.current?.close();
+      popupRef.current = null;
+      let currentApiOrigin = "";
+      try {
+        currentApiOrigin = apiUrlRef.current.trim()
+          ? normalizeApiBaseUrl(apiUrlRef.current)
+          : "";
+      } catch {
+        currentApiOrigin = "invalid";
+      }
+      if (currentApiOrigin !== signInApiOriginRef.current) {
+        clearPendingOidcAuthorization();
+        setToken("");
+        setIdentityStatus("");
+        setError("API origin changed during sign-in. Start sign-in again for the selected API.");
+        return;
+      }
+      setBusy(true);
+      setError("");
+      const redirectUri = new URL("oauth-callback.html", `${window.location.origin}/`).href;
+      void exchangeOidcAuthorizationCode(message as OidcCallbackMessage, redirectUri)
+        .then((accessToken) => {
+          setToken(accessToken);
+          setIdentityStatus(
+            "Access token received in memory. The Continuity API validates issuer, audience, tenant, expiry, and scopes.",
+          );
+        })
+        .catch((reason: unknown) => {
+          setToken("");
+          setIdentityStatus("");
+          setError(reason instanceof Error ? reason.message : "Sign-in failed.");
+        })
+        .finally(() => setBusy(false));
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      stopPopupMonitor();
+      if (popupRef.current && !popupRef.current.closed) popupRef.current.close();
+      popupRef.current = null;
+      clearPendingOidcAuthorization();
+    };
+  }, []);
 
   const connect = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -44,6 +130,71 @@ export default function ApiWorkspace() {
     } catch (reason) {
       setReadiness(null);
       setError(reason instanceof Error ? reason.message : "API connection failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setIdentityStatus("");
+    setToken("");
+    clearPendingOidcAuthorization();
+    try {
+      signInApiOriginRef.current = apiUrl.trim() ? normalizeApiBaseUrl(apiUrl) : "";
+    } catch (reason) {
+      setBusy(false);
+      setError(reason instanceof Error ? reason.message : "API origin is invalid.");
+      return;
+    }
+    let popup: Window | null;
+    try {
+      popup = window.open(
+        "about:blank",
+        "continuity-identity",
+        "popup,width=520,height=720",
+      );
+    } catch {
+      setBusy(false);
+      setError("The browser blocked the sign-in window. Allow pop-ups from this site and retry.");
+      return;
+    }
+    if (!popup) {
+      setBusy(false);
+      setError("Allow a sign-in window from this site, then try again.");
+      return;
+    }
+    popupRef.current = popup;
+    popupMonitorRef.current = window.setInterval(() => {
+      if (popup.closed && popupRef.current === popup) {
+        stopPopupMonitor();
+        popupRef.current = null;
+        clearPendingOidcAuthorization();
+        setBusy(false);
+        setError("Sign-in window was closed before authentication completed.");
+      }
+    }, 500);
+    try {
+      const redirectUri = new URL("oauth-callback.html", `${window.location.origin}/`).href;
+      const authorizationUrl = await prepareOidcAuthorization(
+        { issuer, clientId, resource, scope: scopes },
+        redirectUri,
+      );
+      if (popup.closed) {
+        stopPopupMonitor();
+        popupRef.current = null;
+        clearPendingOidcAuthorization();
+        return;
+      }
+      popup.location.replace(authorizationUrl);
+    } catch (reason) {
+      stopPopupMonitor();
+      clearPendingOidcAuthorization();
+      popup.close();
+      popupRef.current = null;
+      setError(reason instanceof Error ? reason.message : "Could not start sign-in.");
     } finally {
       setBusy(false);
     }
@@ -93,22 +244,14 @@ export default function ApiWorkspace() {
             placeholder="https://continuity-api.institution.example"
             value={apiUrl}
             onChange={(event) => {
+              apiUrlRef.current = event.target.value;
               setApiUrl(event.target.value);
               setReadiness(null);
               setResult(null);
+              setToken("");
+              setIdentityStatus("");
             }}
             required
-          />
-        </label>
-        <label>
-          Bearer token
-          <input
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Token with evaluate scope"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
           />
         </label>
         <button className="primary" type="submit" disabled={busy}>
@@ -122,12 +265,106 @@ export default function ApiWorkspace() {
         )}
       </form>
 
+      <form className="oidc-connect" onSubmit={signIn}>
+        <div className="section-head">
+          <div>
+            <h3>Sign in through your identity provider</h3>
+            <p>
+              Authorization code with PKCE. The provider issues an API access
+              token; Continuity verifies it on the next API request.
+            </p>
+          </div>
+          <button className="secondary" type="submit" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </div>
+        <div className="oidc-fields">
+          <label>
+            Identity provider issuer
+            <input
+              type="url"
+              autoComplete="url"
+              placeholder="https://identity.institution.example/tenant"
+              value={issuer}
+              onChange={(event) => setIssuer(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Public client ID
+            <input
+              autoComplete="off"
+              value={clientId}
+              onChange={(event) => setClientId(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            API resource (optional)
+            <input
+              value={resource}
+              onChange={(event) => setResource(event.target.value)}
+              placeholder="https://continuity-api.institution.example"
+            />
+          </label>
+          <label>
+            Requested scopes
+            <input
+              value={scopes}
+              onChange={(event) => setScopes(event.target.value)}
+              required
+            />
+          </label>
+        </div>
+        <p className="oidc-redirect">
+          Register this redirect URI in the public client:{" "}
+          <code>
+            {new URL("oauth-callback.html", `${window.location.origin}/`).href}
+          </code>
+        </p>
+      </form>
+
+      <details className="manual-token">
+        <summary>Use a scoped bearer token manually</summary>
+        <label>
+          Bearer token
+          <input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Token with evaluate scope"
+            value={token}
+            onChange={(event) => {
+              setToken(event.target.value);
+              setIdentityStatus("");
+            }}
+          />
+        </label>
+      </details>
+
+      {identityStatus && (
+        <p className="api-connected" role="status">
+          <span className="live-dot" /> {identityStatus}{" "}
+          <button
+            className="clear-token"
+            type="button"
+            onClick={() => {
+              setToken("");
+              setIdentityStatus("");
+            }}
+          >
+            Clear access token
+          </button>
+        </p>
+      )}
+
       <div className="api-security-note">
         <strong>Credential handling</strong>
         <span>
-          The token stays in this page's memory and is sent only to the API
-          origin above. It is not saved in browser storage. Refreshing clears it.
-          Configure the API to allow this site's origin before connecting.
+          The access token stays in page memory and is sent only to the API
+          origin above. It is not saved in browser storage. A short-lived PKCE
+          verifier stays in session storage for the sign-in round trip. Configure
+          the API and identity provider to allow this site's origin.
         </span>
       </div>
 

@@ -34,7 +34,7 @@ Implemented: authenticated API reconciliation can use `HttpJsonInstitutionalLedg
 
 Implemented: every API reconciliation appends its complete input snapshot, source mode, actor label and result to the tenant's SQLite reconciliation history. Latest and historical records can be retrieved through scoped API routes. The history has its own hash chain and offline verifier; external head anchoring remains a deployment responsibility.
 
-Implemented: the Vercel workspace can connect to an institution-operated API for readiness checks and intent evaluation. The API supports an exact-origin CORS allowlist; the browser client keeps bearer credentials in page memory and exposes no execution route. It does not host the API or provide OIDC browser sign-in.
+Implemented: the Vercel workspace can connect to an institution-operated API for readiness checks and intent evaluation. It supports OIDC authorization code with PKCE, validates ID-token signature and claims, and keeps API access tokens in page memory. The API supports an exact-origin CORS allowlist; the browser client exposes no execution route. It does not host the API or refresh tokens.
 
 ## Next implementation priorities
 
@@ -42,7 +42,7 @@ Implemented: the Vercel workspace can connect to an institution-operated API for
 - Add institution-controlled snapshot and ledger readers plus provider-specific execution and observation adapters; preserve explicit idempotency and unknown-outcome handling.
 - Supply institution-operated recovery evidence verifier and source readers with authenticated provenance and identity lifecycle controls.
 - Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, backups, monitoring, and recovery.
-- Add institution-managed browser sign-in and tenant onboarding for the Vercel client after an institutional API deployment and identity integration are selected.
+- Add tenant onboarding and institution-specific deployment guidance for the Vercel client and API.
 
 ## Out of scope for the first release
 

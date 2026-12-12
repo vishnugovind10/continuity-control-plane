@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import ApiWorkspace from "./ApiWorkspace";
 
 describe("workspace keyboard interaction", () => {
   let container: HTMLDivElement;
@@ -154,11 +155,81 @@ describe("workspace keyboard interaction", () => {
 
     expect(container.querySelector('input[type="password"]')).not.toBeNull();
     expect(container.querySelector("#api-request-json")).not.toBeNull();
+    expect(container.textContent).toContain("Sign in through your identity provider");
+    expect(container.textContent).toContain("Authorization code with PKCE");
+    expect(container.textContent).toContain("/oauth-callback.html");
     expect(container.textContent).toContain("not saved in browser storage");
     expect(
       Array.from(container.querySelectorAll("button")).some((button) =>
         button.textContent?.toLowerCase().includes("execute"),
       ),
     ).toBe(false);
+  });
+
+  it("discards an OIDC response if the configured API origin changes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => "application/json" },
+      json: async () => ({
+        issuer: "https://identity.example.org/tenant",
+        authorization_endpoint: "https://identity.example.org/authorize",
+        token_endpoint: "https://identity.example.org/token",
+        jwks_uri: "https://identity.example.org/keys",
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const replacePopupLocation = vi.fn();
+    const popup = {
+      closed: false,
+      location: { replace: replacePopupLocation },
+      close: vi.fn(),
+    } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(popup);
+    const setInput = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        value,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await act(async () => {
+      root.render(<ApiWorkspace />);
+    });
+    const inputs = container.querySelectorAll<HTMLInputElement>("input");
+    setInput(inputs[0], "https://api-a.example.org");
+    setInput(inputs[1], "https://identity.example.org/tenant");
+    setInput(inputs[2], "continuity-spa");
+    const signIn = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Sign in",
+    );
+    await act(async () => {
+      signIn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const authorizationUrl = new URL(
+      replacePopupLocation.mock.calls[0][0],
+    );
+    expect(authorizationUrl.searchParams.get("code_challenge_method")).toBe("S256");
+
+    await act(async () => {
+      setInput(inputs[0], "https://api-b.example.org");
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: popup,
+          data: {
+            type: "continuity-oidc-callback",
+            code: "auth-code",
+            state: authorizationUrl.searchParams.get("state"),
+          },
+        }),
+      );
+    });
+
+    expect(container.textContent).toContain("API origin changed during sign-in");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(popup.close).toHaveBeenCalled();
   });
 });

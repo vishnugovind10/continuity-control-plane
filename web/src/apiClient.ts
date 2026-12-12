@@ -55,6 +55,8 @@ export async function checkApiReadiness(
     response = await fetch(`${origin}/ready`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
+      redirect: "error",
+      credentials: "omit",
     });
   } catch {
     throw new Error(
@@ -93,6 +95,9 @@ export async function evaluateIntent(
       },
       body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(15000),
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
     });
   } catch {
     throw new Error(

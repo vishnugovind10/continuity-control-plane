@@ -64,6 +64,9 @@ describe("institution API client", () => {
     expect(request.headers.Authorization).toBe("Bearer scoped-token");
     expect(JSON.parse(request.body)).toEqual({ intent: { intent_id: "example" } });
     expect(request.body).not.toContain("idempotency_key");
+    expect(request.redirect).toBe("error");
+    expect(request.credentials).toBe("omit");
+    expect(request.cache).toBe("no-store");
   });
 
   it("surfaces structured API errors", async () => {

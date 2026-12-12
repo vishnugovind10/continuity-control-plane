@@ -68,12 +68,33 @@ list of exact HTTPS origins, for example
 `https://continuity-control-plane.vercel.app`. Plain HTTP is accepted only for
 localhost development. Do not use `*`; the API allows only `GET`, `POST`, and
 the corresponding preflight, with `Authorization` and `Content-Type` headers.
-Cookie credentials are disabled. Keep the bearer token scoped, short-lived, and
-in the browser page's memory; the public workspace does not persist it. The
-workspace checks `/ready` and calls `POST /v1/intents/evaluate`; it does not
-expose the execution endpoint. A user must provide an API token that already
-has the `evaluate` scope. The browser client does not implement an OIDC redirect
-or token acquisition flow.
+Cookie credentials are disabled. The workspace checks `/ready` and calls
+`POST /v1/intents/evaluate`; it does not expose the execution endpoint.
+
+The Live API page uses the institution's OIDC discovery metadata and
+authorization-code flow with PKCE S256. Register the exact callback displayed
+in the page (the production site uses
+`https://continuity-control-plane.vercel.app/oauth-callback.html`) as a public
+SPA client redirect URI. Set the provider up to:
+
+1. Allow authorization code with PKCE S256 for this public client; no client
+   secret is used.
+2. Allow this site's origin for discovery, token exchange, and JWKS requests.
+3. Issue an RS256 signed ID token and an RFC 9068 `at+jwt` access token for the
+   Continuity API, with the `evaluate` scope and tenant claim.
+
+The optional `resource` field sends the RFC 8707 resource parameter. The API's
+`CONTINUITY_OIDC_ISSUER`, audience, JWKS URI and tenant registry must match the
+issued access token. The browser verifies the ID token signature, issuer, client
+audience, nonce and time claims; the API performs its own access-token
+verification on every request. The access token must contain the API's accepted
+scope claim format (`scope` or `scp`).
+
+PKCE verifier and state are held in `sessionStorage` only for the authorization
+round trip. Access tokens stay in component memory, refresh tokens are ignored,
+and refresh clears the access token. A scoped bearer token can also be entered
+manually for local integration work. Do not use a confidential client secret in
+the public workspace.
 
 This enables browser access but does not create an API deployment. The API must
 still be deployed and reachable by the user's browser, with its own identity,
