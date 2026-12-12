@@ -376,6 +376,7 @@ class CryptoInventoryAssessment(StrictModel):
 
 
 class StateEvent(StrictModel):
+    schema_version: str = "1.1"
     event_id: str
     intent_id: str
     correlation_id: str | None = None
