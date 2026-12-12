@@ -7,6 +7,7 @@
 - Recovery approval now fails closed when the verifier is missing or returns mismatched or stale evidence; updated the state-event schema, threat model and integration boundaries.
 - Added a reusable Ed25519 recovery evidence adapter with per-reference source quorum checks, tenant-scoped reader contract, signed statement schemas and offline verification.
 - Added tenant-scoped reconciliation persistence, input/result records, and paginated latest/history API reads.
+- Added a SHA-256 hash chain for reconciliation history and an offline verifier with optional externally anchored head checking; legacy history migrates on first open.
 
 ## 0.1.0 — 2026-12-12
 

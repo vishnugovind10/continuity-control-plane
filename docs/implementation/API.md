@@ -189,10 +189,14 @@ Retrieve the latest record at `GET /v1/reconciliations/{intent_id}` or all
 attempts at `GET /v1/reconciliations/{intent_id}/history`; both require the
 `reconcile` scope. History supports `after_sequence` and `limit` query
 parameters; the response includes a continuation cursor and `has_more` flag.
-The append sequence records evaluation order. These records
-are durable audit inputs for reproduction, but they are not part of the
-lifecycle event hash chain and are not tamper-proof against direct database
-administrators.
+The append sequence records evaluation order and each row carries a SHA-256
+link to the prior reconciliation record. Run
+`continuity verify-reconciliation-log --database continuity-api.sqlite3` to
+verify the chain; pass `--expected-head-hash` with a separately retained head
+to detect tail truncation. This is a separate chain from lifecycle events and
+does not prevent a privileged database administrator from rewriting the
+history and recomputing its hashes. Keep the head anchor outside the tenant
+database.
 
 The standard recovery workflow separates request and review permissions.
 Execution requests accept only `EXECUTED` or `FAILED`; settlement requests

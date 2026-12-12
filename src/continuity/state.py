@@ -82,6 +82,61 @@ class LifecycleStore:
         ).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()
 
+    @staticmethod
+    def _reconciliation_digest(sequence: int, previous_hash: str, record_json: str) -> str:
+        payload = json.dumps(
+            {"sequence": sequence, "previous_hash": previous_hash, "record_json": record_json},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    @classmethod
+    def _migrate_reconciliation_hashes(cls, connection: sqlite3.Connection) -> None:
+        previous_hash = "0" * 64
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            rows = connection.execute(
+                "SELECT sequence,record_json FROM reconciliation_history ORDER BY sequence"
+            ).fetchall()
+            for expected_sequence, row in enumerate(rows, start=1):
+                sequence = int(row["sequence"])
+                if sequence != expected_sequence:
+                    raise LifecycleIntegrityError(
+                        "legacy reconciliation history sequence is incomplete"
+                    )
+                record_hash = cls._reconciliation_digest(
+                    sequence, previous_hash, row["record_json"]
+                )
+                connection.execute(
+                    "UPDATE reconciliation_history SET previous_hash=?,record_hash=? "
+                    "WHERE sequence=?",
+                    (previous_hash, record_hash, sequence),
+                )
+                previous_hash = record_hash
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+
+    @classmethod
+    def _verify_reconciliation_hashes(cls, connection: sqlite3.Connection) -> bool:
+        previous_hash = "0" * 64
+        rows = connection.execute(
+            "SELECT sequence,record_json,previous_hash,record_hash "
+            "FROM reconciliation_history ORDER BY sequence"
+        )
+        for expected_sequence, row in enumerate(rows, start=1):
+            sequence = int(row["sequence"])
+            if sequence != expected_sequence or row["previous_hash"] != previous_hash:
+                return False
+            expected_hash = cls._reconciliation_digest(sequence, previous_hash, row["record_json"])
+            if row["record_hash"] != expected_hash:
+                return False
+            previous_hash = expected_hash
+        return True
+
     @classmethod
     def _migrate_event_hashes(cls, connection: sqlite3.Connection) -> None:
         previous_hash = "0" * 64
@@ -268,6 +323,19 @@ class LifecycleStore:
                 "sequence INTEGER PRIMARY KEY AUTOINCREMENT, intent_id TEXT NOT NULL, "
                 "record_json TEXT NOT NULL)"
             )
+            reconciliation_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(reconciliation_history)")
+            }
+            needs_reconciliation_hash_migration = (
+                "previous_hash" not in reconciliation_columns
+                or "record_hash" not in reconciliation_columns
+            )
+            if "previous_hash" not in reconciliation_columns:
+                connection.execute(
+                    "ALTER TABLE reconciliation_history ADD COLUMN previous_hash TEXT"
+                )
+            if "record_hash" not in reconciliation_columns:
+                connection.execute("ALTER TABLE reconciliation_history ADD COLUMN record_hash TEXT")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS reconciliation_intent_order "
                 "ON reconciliation_history(intent_id, sequence)"
@@ -328,6 +396,10 @@ class LifecycleStore:
                 self._migrate_event_hashes(connection)
             elif not self._verify_event_hashes(connection):
                 raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
+            if needs_reconciliation_hash_migration:
+                self._migrate_reconciliation_hashes(connection)
+            elif not self._verify_reconciliation_hashes(connection):
+                raise LifecycleIntegrityError("reconciliation history hash chain is invalid")
 
     @staticmethod
     def _save_crypto_migration_request(
@@ -1742,13 +1814,42 @@ class LifecycleStore:
         encoded = record.model_dump_json()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            head = connection.execute(
+                "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            previous_hash = head["record_hash"] if head else "0" * 64
             cursor = connection.execute(
-                "INSERT INTO reconciliation_history(intent_id,record_json) VALUES(?,?)",
-                (record.intent.intent_id, encoded),
+                "INSERT INTO reconciliation_history(intent_id,record_json,previous_hash) "
+                "VALUES(?,?,?)",
+                (record.intent.intent_id, encoded, previous_hash),
             )
             sequence = int(cursor.lastrowid)
+            record_hash = self._reconciliation_digest(sequence, previous_hash, encoded)
+            connection.execute(
+                "UPDATE reconciliation_history SET record_hash=? WHERE sequence=?",
+                (record_hash, sequence),
+            )
             connection.execute("COMMIT")
         return sequence
+
+    @_serialized
+    def reconciliation_chain_head(self) -> str:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        return row["record_hash"] if row else "0" * 64
+
+    @_serialized
+    def verify_reconciliation_integrity(self, expected_head_hash: str | None = None) -> bool:
+        with closing(self._connect()) as connection:
+            if not self._verify_reconciliation_hashes(connection):
+                return False
+            row = connection.execute(
+                "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        actual_head = row["record_hash"] if row else "0" * 64
+        return expected_head_hash is None or actual_head == expected_head_hash
 
     @_serialized
     def reconciliation_history(

@@ -1098,6 +1098,77 @@ def test_lifecycle_verifier_checks_an_external_head_anchor(tmp_path: Path) -> No
     assert '"valid": false' in truncated.stdout
 
 
+def test_reconciliation_hash_chain_detects_tampering_and_supports_anchor(tmp_path: Path) -> None:
+    path = tmp_path / "reconciliation-integrity.sqlite3"
+    store = LifecycleStore(path)
+    intent, _ = _base("reconciliation-integrity")
+    record = ReconciliationRecord(
+        source_mode="CALLER_SUPPLIED",
+        reconciled_by="operator-1",
+        intent=intent,
+        execution=None,
+        ledger_entry=None,
+        observations=(),
+        result=Reconciliation(
+            reconciliation_id="reconciliation-1",
+            intent_id=intent.intent_id,
+            status="PENDING",
+            reason_codes=(),
+            network_finality=False,
+            institutional_settlement=False,
+            evaluated_at=NOW,
+        ),
+    )
+    store.append_reconciliation(record)
+    expected_head = store.reconciliation_chain_head()
+    assert store.verify_reconciliation_integrity(expected_head)
+    store.close()
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE reconciliation_history SET record_json=? WHERE sequence=1",
+            (record.model_copy(update={"reconciled_by": "tampered"}).model_dump_json(),),
+        )
+    with pytest.raises(
+        LifecycleIntegrityError, match="reconciliation history hash chain is invalid"
+    ):
+        LifecycleStore(path)
+
+
+def test_reconciliation_history_migrates_existing_unhashed_rows(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-reconciliation.sqlite3"
+    intent, _ = _base("legacy-reconciliation")
+    record = ReconciliationRecord(
+        source_mode="CALLER_SUPPLIED",
+        reconciled_by="operator-1",
+        intent=intent,
+        execution=None,
+        ledger_entry=None,
+        observations=(),
+        result=Reconciliation(
+            reconciliation_id="legacy-reconciliation-1",
+            intent_id=intent.intent_id,
+            status="PENDING",
+            reason_codes=(),
+            network_finality=False,
+            institutional_settlement=False,
+            evaluated_at=NOW,
+        ),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE reconciliation_history (sequence INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "intent_id TEXT NOT NULL, record_json TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO reconciliation_history(intent_id,record_json) VALUES(?,?)",
+            (intent.intent_id, record.model_dump_json()),
+        )
+    migrated = LifecycleStore(path)
+    assert migrated.verify_reconciliation_integrity()
+    assert migrated.reconciliation_chain_head() != "0" * 64
+
+
 def test_lifecycle_store_rejects_conflicting_duplicates_and_transitions() -> None:
     store = LifecycleStore()
     first = StateEvent(
