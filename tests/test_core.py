@@ -1134,6 +1134,46 @@ def test_execution_gateway_rejects_confirmed_receipts_with_economic_substitution
         assert result.state == "EXECUTION_UNKNOWN"
         assert result.decision.outcome == DecisionKind.ABSTAIN
         assert result.decision.reason_codes == ("EXECUTION_RECEIPT_BINDING_MISMATCH",)
+        assert result.receipt is not None
+        assert getattr(result.receipt, field) == value
+
+
+def test_execution_gateway_retains_partial_receipt_as_unknown_without_retry() -> None:
+    intent, mandate = _base("partial-adapter")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("3e" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+
+    class PartialAdapter:
+        calls = 0
+
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            self.calls += 1
+            return fixture_execute(intent, idempotency_key).model_copy(
+                update={"status": "PARTIAL", "amount": intent.amount / 2}
+            )
+
+    adapter = PartialAdapter()
+    lifecycle = LifecycleStore()
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        lifecycle=lifecycle,
+        adapter=adapter,
+    )
+    result = gateway.execute(intent, "partial-adapter-key")
+    retry = gateway.execute(intent, "partial-adapter-key")
+    assert result.state == retry.state == "EXECUTION_UNKNOWN"
+    assert result.receipt is not None
+    assert result.receipt.status == "PARTIAL"
+    assert result.receipt.amount == intent.amount / 2
+    assert adapter.calls == 1
+    assert lifecycle.reservation_exists(intent.intent_id)
 
 
 def test_hypothesis_transaction_limit_invariant() -> None:

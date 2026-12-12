@@ -137,10 +137,6 @@ class ExecutionRecord(StrictModel):
             self.receipt is None or self.receipt.status != "FAILED"
         ):
             raise ValueError("failed operation requires a failed receipt")
-        if self.state == ExecutionRecordState.EXECUTION_UNKNOWN and self.receipt and (
-            self.receipt.status in {"CONFIRMED", "FAILED"}
-        ):
-            raise ValueError("unknown operation cannot include a terminal receipt")
         return self
 
 

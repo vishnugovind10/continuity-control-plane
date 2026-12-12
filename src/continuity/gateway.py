@@ -61,6 +61,14 @@ class GatewayResult:
 
 
 class ExecutionAdapter(Protocol):
+    """Adapter contract: idempotency keys bind one immutable intent across retries.
+
+    Implementations must return the same receipt for an exact key/payload replay,
+    reject key reuse for changed intent data, and report unresolved or partial
+    provider outcomes without implying institutional settlement. The gateway
+    itself never retries a dispatch whose result is unknown.
+    """
+
     def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt: ...
 
 
@@ -430,6 +438,10 @@ class ExecutionGateway:
                 unknown,
                 ExecutionRecordState.EXECUTION_UNKNOWN,
                 claim_generation,
+                receipt
+                if receipt.intent_id == intent.intent_id
+                and receipt.idempotency_key == idempotency_key
+                else None,
             )
 
         if receipt.status == "CONFIRMED":

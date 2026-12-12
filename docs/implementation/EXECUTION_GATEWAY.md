@@ -25,7 +25,7 @@ for local fixtures that do not provide observation records.
 3. Record authorization and reserve against the local SQLite reservation ledger.
 4. Load the authority/economic snapshot again immediately before dispatch and repeat signature and policy evaluation.
 5. If the second check fails, record `REJECTED` and release the local reservation.
-6. Record `SUBMITTED` before dispatch. A timeout, unresolved adapter response, or receipt whose intent, idempotency key, beneficiary, asset, or amount differs from the authorized request records `EXECUTION_UNKNOWN`; a later gateway call for that intent returns `ABSTAIN` and does not dispatch again.
+6. Record `SUBMITTED` before dispatch. A timeout, unresolved adapter response, or receipt whose intent, idempotency key, beneficiary, asset, or amount differs from the authorized request records `EXECUTION_UNKNOWN`; a later gateway call for that intent returns `ABSTAIN` and does not dispatch again. A binding-mismatched receipt with the expected intent and key is retained in the execution record, including a provider status of `CONFIRMED`, so the mismatch remains inspectable without being treated as institutional success.
 7. Persist the structured decision, receipt, and final gateway state before completing the final lifecycle events. A retry returns that immutable record without dispatching again; if a process stops after the result commit, the next call completes the missing lifecycle transitions from the stored result.
 8. Record `EXECUTED` and `CONFIRMED` only when the adapter returns a confirmed receipt. This does not claim finality or institutional settlement.
 
