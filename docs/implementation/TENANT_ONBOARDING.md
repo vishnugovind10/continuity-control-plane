@@ -76,6 +76,25 @@ In the identity provider, register the Vercel app as a public SPA client:
    `evaluate`, the institution's tenant claim and an allowed `client_id`.
 4. Set the API's CORS allowlist to the exact Vercel origin. Do not use `*`.
 
+To prefill the Live API form on the institution's Vercel deployment, add these
+values under **Project Settings → Environment Variables** and redeploy the
+workspace:
+
+| Variable | Example value |
+| --- | --- |
+| `VITE_CONTINUITY_API_URL` | `https://continuity-api.institution.example` |
+| `VITE_CONTINUITY_OIDC_ISSUER` | `https://identity.institution.example/tenant` |
+| `VITE_CONTINUITY_OIDC_CLIENT_ID` | The public SPA client ID registered above |
+| `VITE_CONTINUITY_OIDC_RESOURCE` | `https://continuity-api.institution.example` |
+| `VITE_CONTINUITY_OIDC_SCOPES` | `openid evaluate` |
+
+These values are compiled into public browser JavaScript. Do not put API tokens,
+client secrets, private keys, or any credential in a `VITE_*` variable. The
+public shared demo intentionally has no institution endpoint configured. The
+Live API form remains editable when defaults are supplied; values saved in an
+existing browser tab's session take precedence until that tab's session storage
+is cleared.
+
 For each newly provisioned tenant, update the explicit tenant allowlist, execution
 endpoint map, recovery trust-key map and identity-provider tenant mapping in one
 controlled change. Reject tokens for an unprovisioned tenant before creating a
@@ -86,11 +105,12 @@ configure only that tenant in the instance's registry.
 
 Open the production site's **Live API** page:
 
-1. Enter the institution API origin and select **Check API**. Confirm the
-   response reports `integrated`, snapshot `injected`, and execution `injected`.
-2. Enter the exact OIDC issuer and public SPA client ID. Request `openid
-   evaluate`; set the optional resource to the API audience if the provider
-   requires RFC 8707 resource targeting.
+1. Confirm the institution API origin is prefilled (or enter it), select
+   **Check API**, and confirm the response reports `integrated`, snapshot
+   `injected`, and execution `injected`.
+2. Confirm the OIDC issuer and public SPA client ID are prefilled (or enter
+   them). Request `openid evaluate`; set the resource to the API audience if
+   the provider requires RFC 8707 resource targeting.
 3. Confirm the displayed callback URI matches the identity-provider registration
    and select **Sign in**.
 4. Submit a synthetic intent. Confirm the response is a policy decision and

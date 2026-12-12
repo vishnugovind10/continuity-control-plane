@@ -48,6 +48,8 @@ Implemented: `continuity anchor-checkpoint` polls that endpoint and appends chan
 
 Implemented: institution tenant onboarding guidance now walks through OIDC and scope provisioning, required source adapters, Vercel SPA connection, audit-job setup, and operational verification. A sanitized integrated environment template is validated in CI with Compose; its secret placeholders must be replaced from institution-managed configuration.
 
+Implemented: institution-owned Vercel deployments can prefill the Live API workspace using public `VITE_CONTINUITY_*` API and OIDC settings. The browser exposes no secret configuration path, and the shared public deployment remains unconfigured for any institution. See `web/.env.example` and `docs/implementation/TENANT_ONBOARDING.md`.
+
 Implemented: `/metrics` exports process-local Prometheus request counters, status codes, route-template latency histograms and in-flight requests behind the dedicated `operations:read` scope. Labels exclude tenant, principal, intent and request data; an external monitoring system must persist and aggregate samples across workers and restarts.
 
 Implemented: request bodies remain size-bounded, and a configurable per-process concurrency gate now rejects excess work with `503` and `Retry-After` rather than building an unbounded in-process queue. Liveness/readiness probes bypass the gate; ingress rate limiting and cross-worker capacity management remain deployment controls.
