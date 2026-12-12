@@ -108,11 +108,14 @@ audience, nonce and time claims; the API performs its own access-token
 verification on every request. The access token must contain the API's accepted
 scope claim format (`scope` or `scp`).
 
-PKCE verifier and state are held in `sessionStorage` only for the authorization
-round trip. Access tokens stay in component memory, refresh tokens are ignored,
-and refresh clears the access token. A scoped bearer token can also be entered
-manually for local integration work. Do not use a confidential client secret in
-the public workspace.
+API origin and OIDC connection settings are held in `sessionStorage` for the
+current browser tab, so they survive reloads without carrying over to a new
+session. Changing issuer, client, resource, or scope clears the in-memory access
+token. PKCE verifier and state are held in `sessionStorage` only for the
+authorization round trip. Access tokens stay in component memory, refresh tokens
+are ignored, and refresh clears the access token. A scoped bearer token can also
+be entered manually for local integration work. Do not use a confidential client
+secret in the public workspace.
 
 This enables browser access but does not create an API deployment. The API must
 still be deployed and reachable by the user's browser, with its own identity,

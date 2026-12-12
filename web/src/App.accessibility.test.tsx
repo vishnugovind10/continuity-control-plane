@@ -10,6 +10,7 @@ describe("workspace keyboard interaction", () => {
   let root: Root;
 
   beforeEach(() => {
+    sessionStorage.clear();
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -164,6 +165,44 @@ describe("workspace keyboard interaction", () => {
         button.textContent?.toLowerCase().includes("execute"),
       ),
     ).toBe(false);
+  });
+
+  it("remembers connection settings for the session without storing access tokens", async () => {
+    await act(async () => {
+      root.render(<ApiWorkspace />);
+    });
+    const setInput = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        value,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const inputs = container.querySelectorAll<HTMLInputElement>("input");
+    setInput(inputs[0], "https://api.institution.example");
+    setInput(inputs[1], "https://identity.institution.example/tenant");
+    setInput(inputs[2], "operator-spa");
+    setInput(inputs[3], "https://api.institution.example");
+    setInput(inputs[4], "openid evaluate");
+    setInput(inputs[5], "temporary-access-token");
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const saved = sessionStorage.getItem("continuity.api-connection.v1");
+    expect(saved).toContain("https://api.institution.example");
+    expect(saved).toContain("operator-spa");
+    expect(saved).not.toContain("temporary-access-token");
+
+    await act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<ApiWorkspace />);
+    });
+    expect(container.querySelector<HTMLInputElement>("input[type='url']")?.value).toBe(
+      "https://api.institution.example",
+    );
+    expect(container.querySelector<HTMLInputElement>("input[type='password']")?.value).toBe("");
   });
 
   it("discards an OIDC response if the configured API origin changes", async () => {

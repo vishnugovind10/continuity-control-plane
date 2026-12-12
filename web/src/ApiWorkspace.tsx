@@ -32,12 +32,53 @@ const exampleRequest = {
   },
 };
 
+const CONNECTION_SETTINGS_KEY = "continuity.api-connection.v1";
+
+type ConnectionSettings = {
+  apiUrl: string;
+  issuer: string;
+  clientId: string;
+  resource: string;
+  scopes: string;
+};
+
+const defaultConnectionSettings: ConnectionSettings = {
+  apiUrl: "",
+  issuer: "",
+  clientId: "",
+  resource: "",
+  scopes: "openid evaluate",
+};
+
+function loadConnectionSettings(): ConnectionSettings {
+  try {
+    const raw = sessionStorage.getItem(CONNECTION_SETTINGS_KEY);
+    if (!raw) return defaultConnectionSettings;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return defaultConnectionSettings;
+    const settings = parsed as Partial<ConnectionSettings>;
+    return {
+      apiUrl: typeof settings.apiUrl === "string" ? settings.apiUrl : "",
+      issuer: typeof settings.issuer === "string" ? settings.issuer : "",
+      clientId: typeof settings.clientId === "string" ? settings.clientId : "",
+      resource: typeof settings.resource === "string" ? settings.resource : "",
+      scopes:
+        typeof settings.scopes === "string"
+          ? settings.scopes
+          : defaultConnectionSettings.scopes,
+    };
+  } catch {
+    return defaultConnectionSettings;
+  }
+}
+
 export default function ApiWorkspace() {
-  const [apiUrl, setApiUrl] = useState("");
-  const [issuer, setIssuer] = useState("");
-  const [clientId, setClientId] = useState("");
-  const [resource, setResource] = useState("");
-  const [scopes, setScopes] = useState("openid evaluate");
+  const [savedSettings] = useState(loadConnectionSettings);
+  const [apiUrl, setApiUrl] = useState(savedSettings.apiUrl);
+  const [issuer, setIssuer] = useState(savedSettings.issuer);
+  const [clientId, setClientId] = useState(savedSettings.clientId);
+  const [resource, setResource] = useState(savedSettings.resource);
+  const [scopes, setScopes] = useState(savedSettings.scopes);
   const [token, setToken] = useState("");
   const [identityStatus, setIdentityStatus] = useState("");
   const [requestJson, setRequestJson] = useState(
@@ -51,6 +92,17 @@ export default function ApiWorkspace() {
   const popupMonitorRef = useRef<number | null>(null);
   const apiUrlRef = useRef(apiUrl);
   const signInApiOriginRef = useRef("");
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        CONNECTION_SETTINGS_KEY,
+        JSON.stringify({ apiUrl, issuer, clientId, resource, scopes }),
+      );
+    } catch {
+      // Session storage is optional; keep the connection form usable when unavailable.
+    }
+  }, [apiUrl, issuer, clientId, resource, scopes]);
 
   const stopPopupMonitor = () => {
     if (popupMonitorRef.current !== null) {
@@ -286,7 +338,11 @@ export default function ApiWorkspace() {
               autoComplete="url"
               placeholder="https://identity.institution.example/tenant"
               value={issuer}
-              onChange={(event) => setIssuer(event.target.value)}
+              onChange={(event) => {
+                setIssuer(event.target.value);
+                setToken("");
+                setIdentityStatus("");
+              }}
               required
             />
           </label>
@@ -295,7 +351,11 @@ export default function ApiWorkspace() {
             <input
               autoComplete="off"
               value={clientId}
-              onChange={(event) => setClientId(event.target.value)}
+              onChange={(event) => {
+                setClientId(event.target.value);
+                setToken("");
+                setIdentityStatus("");
+              }}
               required
             />
           </label>
@@ -303,7 +363,11 @@ export default function ApiWorkspace() {
             API resource (optional)
             <input
               value={resource}
-              onChange={(event) => setResource(event.target.value)}
+              onChange={(event) => {
+                setResource(event.target.value);
+                setToken("");
+                setIdentityStatus("");
+              }}
               placeholder="https://continuity-api.institution.example"
             />
           </label>
@@ -311,7 +375,11 @@ export default function ApiWorkspace() {
             Requested scopes
             <input
               value={scopes}
-              onChange={(event) => setScopes(event.target.value)}
+              onChange={(event) => {
+                setScopes(event.target.value);
+                setToken("");
+                setIdentityStatus("");
+              }}
               required
             />
           </label>
@@ -362,9 +430,11 @@ export default function ApiWorkspace() {
         <strong>Credential handling</strong>
         <span>
           The access token stays in page memory and is sent only to the API
-          origin above. It is not saved in browser storage. A short-lived PKCE
-          verifier stays in session storage for the sign-in round trip. Configure
-          the API and identity provider to allow this site's origin.
+          origin above. It is not saved in browser storage. API and identity
+          connection settings are saved in session storage for this tab; changing
+          identity settings clears the current token. A short-lived PKCE verifier
+          also stays in session storage for the sign-in round trip. Configure the
+          API and identity provider to allow this site's origin.
         </span>
       </div>
 
