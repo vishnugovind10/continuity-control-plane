@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from continuity.adapters import ExecutionNotAccepted, SafeFailoverExecutionAdapter
 from continuity.engine import (
     create_evidence,
     delegate_mandate,
@@ -238,6 +239,54 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
             "unapproved_counterparty": list(wrong_payee.reason_codes),
             "revoked_before_execution": list(revoked.reason_codes),
             "delegation_escalation": escalation,
+        }
+    elif name == "infrastructure-failure":
+        idempotency_key = f"{intent.intent_id}:provider-failover"
+
+        class ScenarioAdapter:
+            def __init__(self, outcome: str) -> None:
+                self.outcome = outcome
+                self.calls = 0
+
+            def execute(self, candidate: Intent, key: str):
+                self.calls += 1
+                if self.outcome == "not_accepted":
+                    raise ExecutionNotAccepted("fixture proves request was not accepted")
+                if self.outcome == "unknown":
+                    raise TimeoutError("fixture outcome is ambiguous after dispatch")
+                return fixture_execute(candidate, key)
+
+        rejected_primary = ScenarioAdapter("not_accepted")
+        healthy_alternative = ScenarioAdapter("success")
+        alternative_receipt = SafeFailoverExecutionAdapter(
+            (rejected_primary, healthy_alternative)
+        ).execute(intent, idempotency_key)
+
+        ambiguous_primary = ScenarioAdapter("unknown")
+        untouched_alternative = ScenarioAdapter("success")
+        try:
+            SafeFailoverExecutionAdapter(
+                (ambiguous_primary, untouched_alternative)
+            ).execute(intent, idempotency_key)
+        except TimeoutError:
+            ambiguous_stopped = True
+        else:
+            ambiguous_stopped = False
+
+        result["adversarial_checks"] = {
+            "proven_non_acceptance": {
+                "primary_calls": rejected_primary.calls,
+                "alternative_calls": healthy_alternative.calls,
+                "alternative_receipt_status": alternative_receipt.status,
+                "idempotency_key_reused": alternative_receipt.idempotency_key
+                == idempotency_key,
+            },
+            "ambiguous_timeout": {
+                "primary_calls": ambiguous_primary.calls,
+                "alternative_calls": untouched_alternative.calls,
+                "stopped_without_retry": ambiguous_stopped
+                and untouched_alternative.calls == 0,
+            },
         }
     return result, bundle
 

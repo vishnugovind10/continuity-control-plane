@@ -5,7 +5,7 @@ import pytest
 from continuity.adapters import ExecutionNotAccepted, SafeFailoverExecutionAdapter
 from continuity.engine import fixture_execute
 from continuity.models import ExecutionReceipt, Intent
-from continuity.scenarios import _base
+from continuity.scenarios import _base, run_scenario
 
 
 class FakeAdapter:
@@ -63,3 +63,20 @@ def test_failover_reports_last_proven_rejection_when_all_providers_reject() -> N
 def test_failover_requires_multiple_adapters() -> None:
     with pytest.raises(ValueError, match="at least two"):
         SafeFailoverExecutionAdapter((FakeAdapter(ExecutionNotAccepted("rejected")),))
+
+
+def test_infrastructure_failure_scenario_covers_safe_and_ambiguous_failover() -> None:
+    result, _ = run_scenario("infrastructure-failure")
+
+    checks = result["adversarial_checks"]
+    assert checks["proven_non_acceptance"] == {
+        "primary_calls": 1,
+        "alternative_calls": 1,
+        "alternative_receipt_status": "CONFIRMED",
+        "idempotency_key_reused": True,
+    }
+    assert checks["ambiguous_timeout"] == {
+        "primary_calls": 1,
+        "alternative_calls": 0,
+        "stopped_without_retry": True,
+    }

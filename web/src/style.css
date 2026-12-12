@@ -476,6 +476,24 @@ td:nth-child(3) {
 .step.pending small {
   color: var(--amber);
 }
+.failover-checks {
+  border: 1px solid #d6e3e6;
+  border-left: 3px solid var(--teal);
+  border-radius: 8px;
+  background: #f2f8f8;
+  padding: 12px 14px;
+  margin: 4px 0 16px;
+}
+.failover-checks h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.failover-checks p {
+  margin: 5px 0 0;
+  color: #526276;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
 .detail-bottom {
   border-top: 1px solid var(--line);
   margin-top: 4px;

@@ -32,6 +32,17 @@ describe("workspace keyboard interaction", () => {
               institutional_settlement: false,
               evidence_integrity: "VERIFIED_INTEGRITY",
               assurance_reason_codes: ["TEST_REASON"],
+              ...(scenario === "infrastructure-failure"
+                ? {
+                    adversarial_checks: {
+                      proven_non_acceptance: {
+                        alternative_receipt_status: "CONFIRMED",
+                        idempotency_key_reused: true,
+                      },
+                      ambiguous_timeout: { stopped_without_retry: true },
+                    },
+                  }
+                : {}),
               evidence_bundle: {
                 bundle_id: `bundle-${scenario}`,
                 execution: null,
@@ -124,6 +135,32 @@ describe("workspace keyboard interaction", () => {
     });
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("shows safe reroute and no-retry evidence for infrastructure failures", async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const operationsButton = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Operations");
+    await act(() => {
+      operationsButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    const infrastructureRow = container.querySelector<HTMLTableRowElement>(
+      'tr[aria-label="Select Infrastructure recovery scenario"]',
+    );
+    await act(() => {
+      infrastructureRow?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    const failoverChecks = container.querySelector(".failover-checks");
+    expect(failoverChecks?.textContent).toContain("Proven non-acceptance");
+    expect(failoverChecks?.textContent).toContain("same idempotency key");
+    expect(failoverChecks?.textContent).toContain("stopped without a second dispatch");
   });
 
   it("describes the maker-checker API boundary in the hosted workspace", async () => {

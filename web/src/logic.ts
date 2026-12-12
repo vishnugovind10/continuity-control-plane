@@ -9,6 +9,15 @@ export type Scenario = {
   institutional_settlement: boolean;
   evidence_integrity: string;
   assurance_reason_codes: string[];
+  adversarial_checks?: {
+    proven_non_acceptance?: {
+      alternative_receipt_status: string;
+      idempotency_key_reused: boolean;
+    };
+    ambiguous_timeout?: {
+      stopped_without_retry: boolean;
+    };
+  };
   evidence_bundle: Record<string, any>;
 };
 

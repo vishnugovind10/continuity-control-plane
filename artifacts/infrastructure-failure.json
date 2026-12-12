@@ -1,4 +1,17 @@
 {
+  "adversarial_checks": {
+    "ambiguous_timeout": {
+      "alternative_calls": 0,
+      "primary_calls": 1,
+      "stopped_without_retry": true
+    },
+    "proven_non_acceptance": {
+      "alternative_calls": 1,
+      "alternative_receipt_status": "CONFIRMED",
+      "idempotency_key_reused": true,
+      "primary_calls": 1
+    }
+  },
   "assurance_outcome": "ABSTAIN",
   "assurance_reason_codes": [
     "EXECUTION_STATUS_UNKNOWN",

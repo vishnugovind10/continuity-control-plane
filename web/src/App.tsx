@@ -675,6 +675,23 @@ function Detail({
           </div>
         ))}
       </div>
+      {s.adversarial_checks?.proven_non_acceptance &&
+        s.adversarial_checks.ambiguous_timeout && (
+          <div className="failover-checks" aria-label="Provider failover checks">
+            <h3>Provider failover checks</h3>
+            <p>
+              Proven non-acceptance: rerouted {s.adversarial_checks.proven_non_acceptance.idempotency_key_reused
+                ? "with the same idempotency key"
+                : "to the alternative"}; the
+              alternative returned {s.adversarial_checks.proven_non_acceptance.alternative_receipt_status}.
+            </p>
+            <p>
+              Ambiguous timeout: {s.adversarial_checks.ambiguous_timeout.stopped_without_retry
+                ? "stopped without a second dispatch."
+                : "requires review; failover result is unresolved."}
+            </p>
+          </div>
+        )}
       <div className="detail-bottom">
         <div>
           <span>Assurance outcome</span>

@@ -12,7 +12,7 @@ Every value is synthetic and the fixed signing key is public test material. Thes
 | `partial-settlement` | Partial adapter receipt and matching partial ledger amount; outcome remains `PARTIALLY_MATCHED` and unsettled |
 | `beneficiary-substitution` | Receipt changes the beneficiary relative to signed intent |
 | `pqc-downgrade` | Policy requiring modeled hybrid capability sees classical fallback |
-| `infrastructure-failure` | Degraded/stale provider state with unresolved execution; no retry is issued |
+| `infrastructure-failure` | Degraded/stale provider state; safe reroute after proven non-acceptance reuses the same idempotency key, while an ambiguous timeout stops without dispatching to the alternative |
 | `resource-action-authority` | Resource access exists while transfer action permission does not |
 
 Each output has the same JSON shape and includes a standalone-verifiable evidence bundle. These fixtures do not model real protocol finality, custody, institutional signing or production-source independence.
