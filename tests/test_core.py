@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from continuity.engine import (
     FixtureAdapter,
     ReservationLedger,
+    assess_observations,
     canonical_json,
     create_evidence,
     delegate_mandate,
@@ -67,6 +68,91 @@ def test_missing_critical_observation_abstains_by_default() -> None:
     result = evaluate(intent, mandate, now=NOW)
     assert result.outcome == DecisionKind.ABSTAIN
     assert "CRITICAL_OBSERVATION_STALE" in result.reason_codes
+
+
+def test_observation_assessment_checks_freshness_independence_conflicts_and_clock_skew() -> None:
+    first = Observation(
+        observation_id="health-a",
+        source="provider-a",
+        subject="network-x",
+        status="HEALTHY",
+        observed_at=NOW,
+        provenance="fixture-a",
+    )
+    second = first.model_copy(
+        update={"observation_id": "health-b", "source": "provider-b", "provenance": "fixture-b"}
+    )
+    fresh, reasons = assess_observations(
+        (first, second), now=NOW, max_age=timedelta(minutes=1), minimum_sources=2
+    )
+    assert fresh and not reasons
+    duplicate = second.model_copy(update={"source": first.source})
+    fresh, reasons = assess_observations(
+        (first, duplicate), now=NOW, max_age=timedelta(minutes=1), minimum_sources=2
+    )
+    assert not fresh and "INSUFFICIENT_INDEPENDENT_OBSERVATIONS" in reasons
+
+    conflict = second.model_copy(update={"status": "DEGRADED"})
+    fresh, reasons = assess_observations(
+        (first, conflict), now=NOW, max_age=timedelta(minutes=1), minimum_sources=2
+    )
+    assert not fresh and "OBSERVATION_CONFLICT" in reasons
+
+    stale = first.model_copy(update={"observed_at": NOW - timedelta(minutes=2)})
+    fresh, reasons = assess_observations((stale,), now=NOW, max_age=timedelta(minutes=1))
+    assert not fresh and "CRITICAL_OBSERVATION_STALE" in reasons
+
+    skewed = first.model_copy(update={"observed_at": NOW + timedelta(minutes=2)})
+    fresh, reasons = assess_observations((skewed,), now=NOW, max_age=timedelta(minutes=1))
+    assert not fresh and "OBSERVATION_CLOCK_SKEW" in reasons
+
+
+def test_gateway_abstains_on_conflicting_fresh_observations() -> None:
+    intent, mandate = _base("conflicting-observers")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2d" * 32))
+    first = Observation(
+        observation_id="observer-a",
+        source="provider-a",
+        subject=intent.resource_id,
+        status="HEALTHY",
+        observed_at=NOW,
+        provenance="fixture-a",
+    )
+    second = first.model_copy(
+        update={
+            "observation_id": "observer-b",
+            "source": "provider-b",
+            "status": "DEGRADED",
+            "provenance": "fixture-b",
+        }
+    )
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observations=(first, second),
+        minimum_observation_sources=2,
+    )
+
+    class MustNotDispatch:
+        calls = 0
+
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            self.calls += 1
+            return fixture_execute(intent, idempotency_key)
+
+    adapter = MustNotDispatch()
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        lifecycle=LifecycleStore(),
+        adapter=adapter,
+    )
+    result = gateway.execute(intent, "conflicting-observers-key")
+    assert result.decision.outcome == DecisionKind.ABSTAIN
+    assert "OBSERVATION_CONFLICT" in result.decision.reason_codes
+    assert adapter.calls == 0
 
 
 def test_delegation_scope_does_not_create_action_authority() -> None:

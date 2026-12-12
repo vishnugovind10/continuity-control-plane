@@ -6,15 +6,14 @@ Implemented: canonical core contracts; deterministic rule evaluation; local atom
 
 ## Next
 
-Implemented: operator-recorded resolution of unknown outcomes without redispatch; transactional reservation release only on `SETTLEMENT_PENDING -> SETTLED`; canonical-byte mandate approval verification; and signed root-to-leaf delegation checks with ancestor revocation and scope intersection.
+Implemented: operator-recorded resolution of unknown outcomes without redispatch; transactional reservation release only on `SETTLEMENT_PENDING -> SETTLED`; canonical-byte mandate approval verification; signed root-to-leaf delegation checks with ancestor revocation and scope intersection; and configurable observation freshness, source quorum, conflict and clock-skew checks.
 
 ## Next
 
-1. Define freshness thresholds, multi-source conflict handling and clock-skew policy.
-2. Add adapter conformance fixtures for partial completion and provider idempotency.
-3. Add a versioned institutional ledger interface and configurable reconciliation rules.
-4. Add API only with authentication and authorization boundaries suitable for the intended deployment.
-5. Add cryptographic inventory/migration records without claiming real PQC negotiation support.
+1. Add adapter conformance fixtures for partial completion and provider idempotency.
+2. Add a versioned institutional ledger interface and configurable reconciliation rules.
+3. Add API only with authentication and authorization boundaries suitable for the intended deployment.
+4. Add cryptographic inventory/migration records without claiming real PQC negotiation support.
 
 ## Out of scope for the first release
 

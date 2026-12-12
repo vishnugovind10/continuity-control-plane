@@ -19,13 +19,14 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Strict Pydantic contracts for intents, mandates, decisions, execution receipts, observations, reconciliation and evidence.
 - Ed25519 signatures for mandate snapshots and evidence bundles.
 - Canonical-byte mandate approval verification and root-to-leaf delegated authority intersection, including ancestor signatures and revocation.
+- Configurable observation age, independent-source quorum, conflicting-status detection and clock-skew rejection in the fixture gateway.
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
 - A durable SQLite lifecycle event log with serialized transitions, ordering, provenance, and replay-safe event IDs.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
-- Six machine-readable scenarios and five example profiles.
+- Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
 The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. The lower-level standalone reservation ledger remains a separate helper. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
@@ -117,7 +118,7 @@ An adapter should accept an immutable, validated intent and idempotency key, ret
 
 This repository does not yet provide a production API, authentication layer, live adapter, distributed reservation service, durable event store, human-approval workflow, or institution-specific policy pack. Do not expose it as an unauthenticated execution service.
 
-Policy evaluation requires a caller to explicitly assert that required evidence is fresh; the default is `ABSTAIN`. A production integration must replace that fixture-level assertion with source-verified observations.
+When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.
 
 The lifecycle log's ordering, duplicate-event, and transition semantics are documented in [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
 The fixture gateway sequence and its persistence boundaries are documented in [Execution gateway](docs/implementation/EXECUTION_GATEWAY.md).

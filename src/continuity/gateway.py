@@ -10,6 +10,7 @@ from typing import Protocol
 
 from continuity.engine import (
     FixtureAdapter,
+    assess_observations,
     evaluate,
     intent_digest,
     validate_mandate_chain,
@@ -23,6 +24,7 @@ from continuity.models import (
     ExecutionRecordState,
     Intent,
     Mandate,
+    Observation,
     SignatureEnvelope,
     StateEvent,
 )
@@ -45,6 +47,10 @@ class OperationalSnapshot:
     require_hybrid: bool = False
     mandate_chain: tuple[Mandate, ...] = ()
     mandate_chain_signatures: tuple[SignatureEnvelope, ...] = ()
+    observations: tuple[Observation, ...] = ()
+    observation_max_age: timedelta = timedelta(minutes=1)
+    observation_clock_skew: timedelta = timedelta(seconds=30)
+    minimum_observation_sources: int = 1
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,16 @@ class ExecutionGateway:
                 evaluated_at=self.clock(),
                 expires_at=intent.expires_at,
             )
+        observation_fresh = snapshot.observation_fresh
+        observation_reasons: tuple[str, ...] = ()
+        if snapshot.observations:
+            observation_fresh, observation_reasons = assess_observations(
+                snapshot.observations,
+                now=self.clock(),
+                max_age=snapshot.observation_max_age,
+                max_clock_skew=snapshot.observation_clock_skew,
+                minimum_sources=snapshot.minimum_observation_sources,
+            )
         chain = snapshot.mandate_chain or (snapshot.mandate,)
         if chain[-1] != snapshot.mandate or not validate_mandate_chain(chain):
             return Decision(
@@ -152,18 +168,20 @@ class ExecutionGateway:
                 current_exposure=snapshot.current_exposure,
                 institutional_limit=snapshot.institutional_limit,
                 required_resource_access=snapshot.required_resource_access,
-                observation_fresh=snapshot.observation_fresh,
+                observation_fresh=observation_fresh,
                 crypto_negotiated=snapshot.crypto_negotiated,
                 require_hybrid=snapshot.require_hybrid,
             )
             for index, authority in enumerate(chain)
         ]
         reasons = tuple(dict.fromkeys(reason for item in decisions for reason in item.reason_codes))
+        reasons = tuple(dict.fromkeys((*reasons, *observation_reasons)))
         outcome = (
             DecisionKind.NO_GO
             if any(item.outcome == DecisionKind.NO_GO for item in decisions)
             else DecisionKind.ABSTAIN
             if any(item.outcome == DecisionKind.ABSTAIN for item in decisions)
+            or observation_reasons
             else DecisionKind.GO
         )
         return decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})

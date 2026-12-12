@@ -12,6 +12,14 @@ accepts serialized canonical JSON bytes and rejects any non-canonical byte
 representation before checking its signature. The typed gateway path constructs
 those canonical bytes from the validated snapshot.
 
+When snapshots include typed observations, the gateway checks their age against
+`observation_max_age` (one minute by default), rejects future timestamps beyond
+`observation_clock_skew` (30 seconds by default), requires the configured count
+of distinct source identifiers per subject, and abstains when fresh sources
+disagree on status. These checks do not authenticate source identities or prove
+that reports are truthful. The older `observation_fresh` flag remains available
+for local fixtures that do not provide observation records.
+
 1. Record intent validation.
 2. Load a signed mandate and trusted public key; reject invalid signatures or non-`GO` decisions.
 3. Record authorization and reserve against the local SQLite reservation ledger.

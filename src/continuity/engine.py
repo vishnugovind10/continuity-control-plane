@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
@@ -113,6 +113,45 @@ def validate_mandate_chain(chain: tuple[Mandate, ...]) -> bool:
         ):
             return False
     return True
+
+
+def assess_observations(
+    observations: tuple[Observation, ...],
+    *,
+    now: datetime,
+    max_age: timedelta,
+    max_clock_skew: timedelta = timedelta(seconds=30),
+    minimum_sources: int = 1,
+) -> tuple[bool, tuple[str, ...]]:
+    """Assess observation freshness, source independence, status agreement and clock skew."""
+    if now.utcoffset() is None or max_age <= timedelta(0) or max_clock_skew < timedelta(0):
+        raise ValueError("now must be aware, max_age positive, and max_clock_skew non-negative")
+    if minimum_sources < 1:
+        raise ValueError("minimum_sources must be at least one")
+
+    reasons: set[str] = set()
+    by_subject: dict[str, list[Observation]] = {}
+    for observation in observations:
+        by_subject.setdefault(observation.subject, [])
+        age = now - observation.observed_at
+        if age < -max_clock_skew:
+            reasons.add("OBSERVATION_CLOCK_SKEW")
+            continue
+        if not observation.fresh or age > max_age:
+            continue
+        by_subject[observation.subject].append(observation)
+
+    if not observations:
+        reasons.add("CRITICAL_OBSERVATION_STALE")
+    for sources in by_subject.values():
+        if not sources:
+            reasons.add("CRITICAL_OBSERVATION_STALE")
+            continue
+        if len({observation.source for observation in sources}) < minimum_sources:
+            reasons.add("INSUFFICIENT_INDEPENDENT_OBSERVATIONS")
+        if len({observation.status for observation in sources}) > 1:
+            reasons.add("OBSERVATION_CONFLICT")
+    return not reasons, tuple(sorted(reasons))
 
 
 def delegate_mandate(
