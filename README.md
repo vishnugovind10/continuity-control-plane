@@ -28,7 +28,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
-- A scope-checked FastAPI reference service for evaluation, fixture execution, observations, state inspection, reconciliation, evidence verification, and second-credential approval of consequential crypto inventory changes and revision-bound inventory ownership handoffs.
+- A scope-checked FastAPI reference service with credential-bound tenant stores for evaluation, fixture execution, observations, state inspection, reconciliation, evidence verification, and governed crypto inventory changes.
 - A versioned cryptographic inventory with revision-bound migration approvals and ownership handoffs, plus Ed25519-verified discovery report ingestion against configured source keys.
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
@@ -131,7 +131,7 @@ integration development and is not deployed by the static Vercel workspace.
 
 An adapter should accept an immutable, validated intent and idempotency key, return a typed receipt, preserve unknown outcomes, and report its own finality semantics. A separate observation source should report external state with source identity, timestamp, freshness and provenance. Map external data into the versioned contracts in `schemas/`; do not make the fixture adapter appear to be a vendor integration.
 
-This repository does not provide a production API identity layer, live adapter, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The local API uses static bearer tokens and caller-supplied economic snapshots; do not expose it as a production financial service.
+This repository does not provide a production API identity layer, live adapter, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The local API uses static bearer tokens, credential-bound SQLite tenant files, and caller-supplied economic snapshots. Tenant files are an application partition, not a hardened boundary; do not expose the API as a production financial service.
 
 When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.
 

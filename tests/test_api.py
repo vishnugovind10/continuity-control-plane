@@ -106,6 +106,62 @@ def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
         assert response.status_code == 403
 
 
+def test_api_credentials_are_isolated_by_configured_tenant(tmp_path) -> None:
+    tenant_a_token = "tenant-a-crypto-token-with-more-than-32-characters"
+    tenant_b_token = "tenant-b-crypto-token-with-more-than-32-characters"
+    scopes = frozenset({"crypto:read", "crypto:write"})
+    credentials = {
+        "tenant-a-writer": ApiCredential(tenant_a_token, scopes, tenant_id="institution-a"),
+        "tenant-b-writer": ApiCredential(tenant_b_token, scopes, tenant_id="institution-b"),
+    }
+    app, _ = _app(tmp_path, credentials=credentials)
+    record = {
+        "asset_id": "shared-name-key-service",
+        "component": "key service",
+        "owner": "operations",
+        "owner_principal_id": "tenant-a-writer",
+        "environment": "production",
+        "purpose": "sign treasury transfers",
+        "algorithm_identifier": "example-signature",
+        "primitive": "digital-signature",
+        "provider": "institution-managed",
+        "dependencies": [],
+        "discovered_at": NOW.isoformat(),
+        "last_verified_at": NOW.isoformat(),
+        "evidence_refs": ["tenant-a-review"],
+    }
+    with TestClient(app) as client:
+        saved_a = client.put(
+            "/v1/crypto/inventory/shared-name-key-service",
+            json={"record": record},
+            headers=_authorization(tenant_a_token),
+        )
+        assert saved_a.status_code == 200
+        read_b = client.get("/v1/crypto/inventory", headers=_authorization(tenant_b_token))
+        assert read_b.status_code == 200
+        assert read_b.json()["records"] == []
+        history_b = client.get(
+            "/v1/crypto/inventory/shared-name-key-service/history",
+            headers=_authorization(tenant_b_token),
+        )
+        assert history_b.status_code == 404
+        saved_b = client.put(
+            "/v1/crypto/inventory/shared-name-key-service",
+            json={
+                "record": {
+                    **record,
+                    "owner_principal_id": "tenant-b-writer",
+                    "evidence_refs": ["tenant-b-review"],
+                }
+            },
+            headers=_authorization(tenant_b_token),
+        )
+        assert saved_b.status_code == 200
+        assert saved_b.json()["snapshot"]["revision"] == 1
+        read_a = client.get("/v1/crypto/inventory", headers=_authorization(tenant_a_token))
+        assert read_a.json()["records"][0]["record"]["evidence_refs"] == ["tenant-a-review"]
+
+
 def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(tmp_path) -> None:
     app, key = _app(tmp_path)
     intent, mandate = _base("api-flow")

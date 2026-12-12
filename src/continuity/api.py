@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from threading import RLock
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -72,6 +74,7 @@ API_SCOPES = frozenset(
 class ApiCredential:
     token: str
     scopes: frozenset[str]
+    tenant_id: str = "default"
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,37 @@ class ApiService:
     adapter: FixtureAdapter
     clock: Callable[[], datetime]
     trusted_discovery_keys: Mapping[str, bytes]
+    database_path: str
+    tenant_stores: dict[str, LifecycleStore]
+    tenant_store_lock: RLock
+
+    def for_tenant(self, tenant_id: str) -> ApiService:
+        """Return a request-scoped service over the credential's isolated SQLite store."""
+        if tenant_id == "default":
+            return self
+        with self.tenant_store_lock:
+            store = self.tenant_stores.get(tenant_id)
+            if store is None:
+                if self.database_path == ":memory:":
+                    tenant_database = ":memory:"
+                else:
+                    base_path = Path(self.database_path)
+                    tenant_hash = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
+                    tenant_database = str(
+                        base_path.with_name(
+                            f"{base_path.stem}.tenant-{tenant_hash}{base_path.suffix}"
+                        )
+                    )
+                store = LifecycleStore(tenant_database)
+                self.tenant_stores[tenant_id] = store
+            return replace(self, store=store)
+
+    def close(self) -> None:
+        with self.tenant_store_lock:
+            stores = {id(store): store for store in self.tenant_stores.values()}
+            stores[id(self.store)] = self.store
+            for store in stores.values():
+                store.close()
 
     def snapshot(self, request: IntentRequest) -> OperationalSnapshot:
         observations = self.store.observations(
@@ -162,7 +196,11 @@ def _service_from_environment() -> ApiService:
         configured = json.loads(raw_credentials)
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
         credentials = {
-            token_id: ApiCredential(token=entry["token"], scopes=frozenset(entry["scopes"]))
+            token_id: ApiCredential(
+                token=entry["token"],
+                scopes=frozenset(entry["scopes"]),
+                tenant_id=entry.get("tenant_id", "default"),
+            )
             for token_id, entry in configured.items()
         }
         public_key = bytes.fromhex(raw_public_key)
@@ -197,6 +235,8 @@ def _create_service(
     for token_id, credential in credentials.items():
         if not token_id.strip() or len(credential.token) < 32:
             raise ValueError("token IDs are required and bearer tokens must be at least 32 chars")
+        if not credential.tenant_id.strip() or len(credential.tenant_id) > 128:
+            raise ValueError("credential tenant IDs must contain 1 to 128 characters")
         if credential.token in seen_tokens:
             raise ValueError("bearer tokens must be unique")
         if not credential.scopes:
@@ -210,13 +250,17 @@ def _create_service(
     discovery_keys = dict(trusted_discovery_keys or {})
     if any(not source_id.strip() or len(key) != 32 for source_id, key in discovery_keys.items()):
         raise ValueError("discovery source IDs and 32-byte Ed25519 public keys are required")
+    store = LifecycleStore(database_path)
     return ApiService(
         credentials=credentials,
         trusted_public_key=trusted_public_key,
-        store=LifecycleStore(database_path),
+        store=store,
         adapter=FixtureAdapter(),
         clock=clock,
         trusted_discovery_keys=discovery_keys,
+        database_path=str(database_path),
+        tenant_stores={"default": store},
+        tenant_store_lock=RLock(),
     )
 
 
@@ -237,7 +281,7 @@ def create_app(
         yield
         service = application.state.api_service
         if service is not None:
-            service.store.close()
+            service.close()
 
     api = FastAPI(
         title="Continuity Control Plane API",
@@ -295,7 +339,7 @@ def create_app(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="token lacks required scope",
                 )
-            return service
+            return service.for_tenant(matched.tenant_id)
 
         return authorize
 

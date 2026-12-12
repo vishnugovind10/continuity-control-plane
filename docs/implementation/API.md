@@ -5,7 +5,7 @@ trusted development machine after configuring bearer credentials and the
 trusted mandate signer key:
 
 ```powershell
-$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write","crypto:discover"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["crypto:read","crypto:approve"]}}'
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write","crypto:discover"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","tenant_id":"continuity-demo","scopes":["crypto:read","crypto:approve"]}}'
 $env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
 $env:CONTINUITY_CRYPTO_DISCOVERY_KEYS = '{"scanner-prod":"REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"}'
 $env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
@@ -40,7 +40,10 @@ receive explicit scopes, checked on every route:
 
 Missing or invalid credentials return `401`; a credential without the route's
 scope returns `403`; an idempotency or observation ID conflict returns `409`.
-OpenAPI documentation is available at `/docs` and `/openapi.json`.
+Each configured credential has a fixed `tenant_id` (default `default`). The API
+selects a separate SQLite database for each tenant before routing any request;
+clients cannot choose or override the tenant in a request. OpenAPI documentation
+is available at `/docs` and `/openapi.json`.
 
 `POST /v1/intents/evaluate` stores the latest decision for the intent.
 `POST /v1/intents/execute` runs only the built-in fixture adapter and records
@@ -96,13 +99,16 @@ IDs and tokens as shown above.
 
 This is development authentication, not institutional identity. Bearer tokens
 are static, have no expiry or automatic rotation, and are held in process
-configuration. The API has no tenant isolation, rate limiting, audit identity,
-OIDC/JWT issuer validation, key rotation service or network policy. The API
+configuration. The API has no rate limiting, verified audit identity, OIDC/JWT
+issuer validation, key rotation service or network policy. Tenant files are a local application
+partition, not a hardened security boundary between hostile workloads or
+administrators with access to the process and database directory. The API
 does not load real provider adapters. Do not expose it as a production
 financial execution service. A production deployment must supply an
 institution-controlled authorization and snapshot service, managed secrets,
-transport security, request limits, audit identity, tenant boundaries and
-approved operational controls. No CORS origins are enabled by this app.
+transport security, request limits, verified audit identity, hardened tenant
+isolation and approved operational controls. No CORS origins are enabled by
+this app.
 
 
 ## Accountable inventory ownership
