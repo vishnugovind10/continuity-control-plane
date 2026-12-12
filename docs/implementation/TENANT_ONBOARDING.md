@@ -135,9 +135,13 @@ or correctness of the external providers.
 ## 4. Start external audit anchoring
 
 Provision a separate OIDC client for the audit job with only `audit:anchor`,
-and include its client ID in the API allowlist. Run `continuity anchor-checkpoint`
-from a separate host on an institution-controlled schedule. Keep
-`CONTINUITY_AUDIT_API_TOKEN` in the job's secret store and place
+and include its client ID in the API allowlist. Configure the job with
+`CONTINUITY_AUDIT_OIDC_TOKEN_URL`, `CONTINUITY_AUDIT_OIDC_CLIENT_ID`, and
+`CONTINUITY_AUDIT_OIDC_CLIENT_SECRET_FILE`. The scope defaults to `audit:anchor`;
+each run fetches a short-lived client-credentials token. Run
+`continuity anchor-checkpoint` from a separate host on an institution-controlled
+schedule. As a manual alternative, keep `CONTINUITY_AUDIT_API_TOKEN` in the
+job's secret store and place
 `CONTINUITY_AUDIT_ARCHIVE` on independently managed storage. Verify the archive
 regularly and include it in the institution's retention and restore drills; see
 the [container and backup guide](CONTAINER.md).

@@ -17,8 +17,10 @@ from continuity.anchoring import (
     CheckpointError,
     archive_checkpoint,
     fetch_checkpoint,
+    fetch_oidc_client_credentials_token,
     verify_checkpoint_archive,
 )
+from continuity.config import read_secret_setting
 from continuity.engine import (
     assess_crypto_inventory,
     evaluate,
@@ -57,13 +59,29 @@ def anchor_checkpoint(
     ),
 ) -> None:
     """Fetch one verified API checkpoint into a separate append-only archive."""
-    token = os.environ.get("CONTINUITY_AUDIT_API_TOKEN")
-    if not api_url or not token:
-        raise typer.BadParameter("set CONTINUITY_AUDIT_API_URL and CONTINUITY_AUDIT_API_TOKEN")
     try:
+        token = read_secret_setting("CONTINUITY_AUDIT_API_TOKEN")
+        token_url = os.environ.get("CONTINUITY_AUDIT_OIDC_TOKEN_URL", "").strip()
+        client_id = os.environ.get("CONTINUITY_AUDIT_OIDC_CLIENT_ID", "").strip()
+        client_secret = read_secret_setting("CONTINUITY_AUDIT_OIDC_CLIENT_SECRET")
+        scope = os.environ.get("CONTINUITY_AUDIT_OIDC_SCOPE", "audit:anchor")
+        resource = os.environ.get("CONTINUITY_AUDIT_OIDC_RESOURCE")
+        oidc_configured = any((token_url, client_id, client_secret, resource))
+        if not api_url or (bool(token) == oidc_configured):
+            raise typer.BadParameter(
+                "set API URL and exactly one of API token or complete OIDC client credentials"
+            )
+        if oidc_configured:
+            if not token_url or not client_id or not client_secret:
+                raise CheckpointError("OIDC token URL, client ID and client secret are required")
+            token = fetch_oidc_client_credentials_token(
+                token_url, client_id, client_secret, scope=scope, resource=resource
+            )
         checkpoint = fetch_checkpoint(api_url, token)
         archived = archive_checkpoint(archive, checkpoint)
-    except (CheckpointError, OSError, sqlite3.Error) as error:
+    except typer.BadParameter:
+        raise
+    except (CheckpointError, OSError, sqlite3.Error, RuntimeError) as error:
         typer.echo(json.dumps({"archived": False, "reason": str(error)}))
         raise typer.Exit(1) from error
     typer.echo(

@@ -48,7 +48,9 @@ path on storage outside the API host and its volume:
 
 ```powershell
 $env:CONTINUITY_AUDIT_API_URL = "https://continuity-api.institution.example"
-$env:CONTINUITY_AUDIT_API_TOKEN = "<credential-with-audit:anchor-scope>"
+$env:CONTINUITY_AUDIT_OIDC_TOKEN_URL = "https://identity.institution.example/oauth2/token"
+$env:CONTINUITY_AUDIT_OIDC_CLIENT_ID = "continuity-audit-archiver"
+$env:CONTINUITY_AUDIT_OIDC_CLIENT_SECRET_FILE = "C:\secrets\audit-client-secret"
 $env:CONTINUITY_AUDIT_ARCHIVE = "X:\InstitutionAudit\continuity-checkpoints.sqlite3"
 continuity anchor-checkpoint
 continuity verify-checkpoint-archive --archive $env:CONTINUITY_AUDIT_ARCHIVE
@@ -59,10 +61,11 @@ or job runner. Unchanged heads are skipped; decreasing sequences, changed heads
 without sequence advances, invalid chains and modified existing archive records
 fail closed. The archive is hash-chained and tamper-evident, not immutable
 against its storage administrator. Apply the institution's retention controls
-and back up the archive independently. `CONTINUITY_AUDIT_API_URL` and
-`CONTINUITY_AUDIT_API_TOKEN` are required; the token is read from the
-environment, is not accepted as a command-line argument, and is not stored in
-the archive.
+and back up the archive independently. Configure either `CONTINUITY_AUDIT_API_TOKEN`
+(or its `_FILE` form), or the OIDC token URL, client ID, and client secret (or
+its `_FILE` form). OIDC requests a short-lived token on each run. Allowlist the
+client ID in the API and issue an RFC 9068 JWT with `audit:anchor` and the API
+audience. The token is never stored in the archive.
 
 Use the SQLite online-backup command to create a checked snapshot inside the
 mounted volume:

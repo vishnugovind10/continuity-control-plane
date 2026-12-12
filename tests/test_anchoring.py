@@ -12,6 +12,7 @@ from continuity.anchoring import (
     archive_checkpoint,
     canonical_json,
     fetch_checkpoint,
+    fetch_oidc_client_credentials_token,
     verify_checkpoint_archive,
 )
 from continuity.cli import app
@@ -152,6 +153,42 @@ def test_fetch_checkpoint_sends_bearer_and_validates_response() -> None:
 def test_fetch_checkpoint_rejects_non_loopback_http() -> None:
     with pytest.raises(CheckpointError, match="HTTPS"):
         fetch_checkpoint("http://api.example.test", "test-token")
+
+
+def test_oidc_client_credentials_posts_scoped_request_and_returns_bearer() -> None:
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return b'{"access_token":"short-lived","token_type":"Bearer","scope":"audit:anchor"}'
+
+    with patch("continuity.anchoring.build_opener") as build_opener:
+        build_opener.return_value.open.return_value = Response()
+        token = fetch_oidc_client_credentials_token(
+            "https://identity.example.test/token", "archiver", "client secret",
+            resource="https://api.example.test",
+        )
+    request = build_opener.return_value.open.call_args.args[0]
+    assert request.get_method() == "POST"
+    assert request.get_header("Content-type") == "application/x-www-form-urlencoded"
+    assert request.get_header("Authorization").startswith("Basic ")
+    assert b"grant_type=client_credentials" in request.data
+    assert b"scope=audit%3Aanchor" in request.data
+    assert b"resource=https%3A%2F%2Fapi.example.test" in request.data
+    assert token == "short-lived"
+
+
+def test_oidc_rejects_insecure_endpoint_and_missing_scope() -> None:
+    with pytest.raises(CheckpointError, match="HTTPS"):
+        fetch_oidc_client_credentials_token("http://identity.example.test/token", "id", "secret")
+    with pytest.raises(CheckpointError, match="scope"):
+        fetch_oidc_client_credentials_token(
+            "https://identity.example.test/token", "id", "secret", scope="openid"
+        )
 
 
 def test_fetch_checkpoint_rejects_invalid_chain_response() -> None:

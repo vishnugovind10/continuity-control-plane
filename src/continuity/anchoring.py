@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -11,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ZERO_HASH = "0" * 64
@@ -21,6 +22,75 @@ _MAX_RESPONSE_BYTES = 64 * 1024
 
 class CheckpointError(ValueError):
     """Raised when a checkpoint cannot safely be fetched or archived."""
+
+
+def fetch_oidc_client_credentials_token(
+    token_url: str,
+    client_id: str,
+    client_secret: str,
+    *,
+    scope: str = "audit:anchor",
+    resource: str | None = None,
+    timeout_seconds: float = 10,
+) -> str:
+    """Fetch a short-lived bearer token using OAuth client credentials."""
+    parsed = urlparse(token_url)
+    local_hosts = {"localhost", "127.0.0.1", "::1"}
+    if (
+        (
+            parsed.scheme != "https"
+            and not (parsed.scheme == "http" and parsed.hostname in local_hosts)
+        )
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise CheckpointError(
+            "OIDC token URL must be HTTPS (HTTP is allowed for loopback development)"
+        )
+    if not client_id.strip() or not client_secret.strip():
+        raise CheckpointError("OIDC client credentials are required")
+    if "audit:anchor" not in scope.split():
+        raise CheckpointError("OIDC scope must include audit:anchor")
+    encoded_id, encoded_secret = quote_plus(client_id), quote_plus(client_secret)
+    basic = base64.b64encode(f"{encoded_id}:{encoded_secret}".encode()).decode("ascii")
+    fields = {"grant_type": "client_credentials", "scope": scope}
+    if resource:
+        fields["resource"] = resource
+    request = Request(
+        token_url,
+        data=urlencode(fields).encode(),
+        headers={
+            "Authorization": f"Basic {basic}",
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    opener = build_opener(_NoRedirectHandler)
+    try:
+        with opener.open(request, timeout=timeout_seconds) as response:
+            payload = response.read(_MAX_RESPONSE_BYTES + 1)
+    except (HTTPError, URLError, TimeoutError, OSError) as error:
+        raise CheckpointError("OIDC token request failed") from error
+    if len(payload) > _MAX_RESPONSE_BYTES:
+        raise CheckpointError("OIDC token response exceeds size limit")
+    try:
+        body = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CheckpointError("OIDC token response is not valid JSON") from error
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token or any(
+        ord(char) < 33 or ord(char) == 127 for char in token
+    ):
+        raise CheckpointError("OIDC response did not contain a valid access token")
+    if body.get("token_type", "Bearer").lower() != "bearer":
+        raise CheckpointError("OIDC response token type must be Bearer")
+    granted_scope = body.get("scope")
+    if granted_scope is not None and "audit:anchor" not in granted_scope.split():
+        raise CheckpointError("OIDC token lacks the audit:anchor scope")
+    return token
 
 
 def canonical_json(value: object) -> str:
