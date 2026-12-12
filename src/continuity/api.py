@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import json
@@ -270,6 +271,42 @@ class RequestMetricsMiddleware:
             route_template = getattr(route, "path", "unmatched")
             method = scope.get("method", "UNKNOWN").upper()
             self.metrics.finish(method, route_template, status_code, perf_counter() - started)
+
+
+class RequestConcurrencyMiddleware:
+    """Bound simultaneous work per process and reject excess load promptly."""
+
+    def __init__(self, app, *, capacity: int, wait_seconds: float) -> None:
+        self.app = app
+        self.capacity = capacity
+        self.wait_seconds = wait_seconds
+        self._semaphore = asyncio.Semaphore(capacity)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("path") in {"/health", "/ready"}:
+            await self.app(scope, receive, send)
+            return
+        try:
+            await asyncio.wait_for(self._semaphore.acquire(), timeout=self.wait_seconds)
+        except TimeoutError:
+            payload = json.dumps({"detail": "API request capacity reached"}).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(payload)).encode()),
+                        (b"retry-after", b"1"),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": payload})
+            return
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self._semaphore.release()
 
 
 API_SCOPES = frozenset(
@@ -1021,10 +1058,23 @@ def create_app(
     execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None = None,
     deployment_profile: str = "reference",
     max_request_bytes: int = 1_048_576,
+    max_concurrent_requests: int | None = None,
+    concurrency_wait_seconds: float = 0.05,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if max_request_bytes < 1:
         raise ValueError("max_request_bytes must be positive")
+    if max_concurrent_requests is None:
+        try:
+            max_concurrent_requests = int(
+                os.environ.get("CONTINUITY_MAX_CONCURRENT_REQUESTS", "100")
+            )
+        except ValueError as error:
+            raise ValueError("CONTINUITY_MAX_CONCURRENT_REQUESTS must be an integer") from error
+    if not 1 <= max_concurrent_requests <= 10_000:
+        raise ValueError("max_concurrent_requests must be between 1 and 10000")
+    if concurrency_wait_seconds <= 0:
+        raise ValueError("concurrency_wait_seconds must be positive")
     if recovery_evidence_max_age_seconds < 1:
         raise ValueError("recovery evidence maximum age must be positive")
     if recovery_evidence_future_skew_seconds < 0:
@@ -1061,6 +1111,11 @@ def create_app(
             max_age=600,
         )
     api.state.request_metrics = ApiRequestMetrics()
+    api.add_middleware(
+        RequestConcurrencyMiddleware,
+        capacity=max_concurrent_requests,
+        wait_seconds=concurrency_wait_seconds,
+    )
     api.add_middleware(RequestMetricsMiddleware, metrics=api.state.request_metrics)
     api.state.api_service = (
         _create_service(

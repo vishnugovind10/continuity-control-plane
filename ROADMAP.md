@@ -50,6 +50,8 @@ Implemented: institution tenant onboarding guidance now walks through OIDC and s
 
 Implemented: `/metrics` exports process-local Prometheus request counters, status codes, route-template latency histograms and in-flight requests behind the dedicated `operations:read` scope. Labels exclude tenant, principal, intent and request data; an external monitoring system must persist and aggregate samples across workers and restarts.
 
+Implemented: request bodies remain size-bounded, and a configurable per-process concurrency gate now rejects excess work with `503` and `Retry-After` rather than building an unbounded in-process queue. Liveness/readiness probes bypass the gate; ingress rate limiting and cross-worker capacity management remain deployment controls.
+
 Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
 
 ## Next implementation priorities

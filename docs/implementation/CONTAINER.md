@@ -100,6 +100,13 @@ not expose it anonymously. Metrics are process-local and contain bounded route
 labels only, so the monitoring platform must aggregate samples across workers
 and persist them across restarts.
 
+Compose sets `CONTINUITY_MAX_CONCURRENT_REQUESTS` to 100 by default. Each API
+process admits at most that many simultaneous requests; callers waiting more
+than 50 ms receive `503` with `Retry-After: 1`. `/health` and `/ready` stay
+available while operational slots are full. Tune the cap to the worker's tested
+capacity and enforce network-level rate limits at the ingress; the limit is not
+shared across workers or API instances.
+
 | Source | Endpoint | Service token |
 | --- | --- | --- |
 | Execution provider (single tenant) | `CONTINUITY_EXECUTION_ENDPOINT` | `CONTINUITY_EXECUTION_SERVICE_TOKEN` |
@@ -125,7 +132,7 @@ envelope; a TLS response alone does not satisfy recovery evidence verification.
 This is an integration and deployment reference, not an approved production
 execution service. A production host still needs institutional identity and
 authorization, managed secrets and keys, hardened tenant storage isolation,
-network controls, request and concurrency limits, a durable managed datastore,
+network-level rate limits and cross-worker capacity controls, a durable managed datastore,
 backup/recovery operations, external audit anchoring, monitoring and tested
 provider adapters. Do not expose the local Compose endpoint to a public network
 or use it to move real assets.

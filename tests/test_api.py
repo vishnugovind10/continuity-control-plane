@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -28,6 +29,7 @@ from continuity.api import (
     ApiIdentity,
     IntentRequest,
     JwtAccessTokenAuthenticator,
+    RequestConcurrencyMiddleware,
     _create_service,
     create_app,
 )
@@ -484,6 +486,8 @@ def test_api_rejects_oversized_bodies_before_authentication(tmp_path) -> None:
 def test_api_request_body_limit_must_be_positive() -> None:
     with pytest.raises(ValueError, match="max_request_bytes"):
         create_app(max_request_bytes=0)
+    with pytest.raises(ValueError, match="max_concurrent_requests"):
+        create_app(max_concurrent_requests=0)
 
 
 def test_api_rejects_ambiguous_or_empty_credentials(tmp_path) -> None:
@@ -744,6 +748,46 @@ def test_metrics_require_scope_and_use_route_templates_without_request_identity(
         assert FULL_TOKEN not in response.text
         assert "continuity_http_request_duration_seconds_bucket" in response.text
         assert "continuity_http_requests_in_flight" in response.text
+
+
+def test_request_concurrency_limit_rejects_excess_work_and_keeps_probes_available() -> None:
+    async def exercise() -> None:
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def downstream(scope, _receive, send):
+            if scope["path"] == "/slow":
+                entered.set()
+                await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        middleware = RequestConcurrencyMiddleware(downstream, capacity=1, wait_seconds=0.01)
+
+        async def invoke(path: str) -> list[dict[str, object]]:
+            messages: list[dict[str, object]] = []
+
+            async def send(message):
+                messages.append(message)
+
+            await middleware(
+                {"type": "http", "path": path, "method": "GET"},
+                lambda: None,
+                send,
+            )
+            return messages
+
+        slow_request = asyncio.create_task(invoke("/slow"))
+        await entered.wait()
+        overloaded = await invoke("/busy")
+        assert overloaded[0]["status"] == 503
+        assert (b"retry-after", b"1") in overloaded[0]["headers"]
+        probe = await invoke("/health")
+        assert probe[0]["status"] == 200
+        release.set()
+        assert (await slow_request)[0]["status"] == 200
+
+    asyncio.run(exercise())
 
 
 def test_runnable_reference_host_uses_trusted_snapshot_and_fixture_adapter(tmp_path) -> None:

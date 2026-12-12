@@ -548,8 +548,8 @@ Static-token authentication is for local development. OIDC JWT verification
 can restrict accepted client applications, but the API still does not provide
 identity lifecycle management, token issuance or managed key rotation. There is
 no rate limiting, production audit sink, network policy or provider-specific
-adapter. The API applies a request-body size limit, but that is not a general
-abuse-control policy. Tenant files are local application partitions, not a
+adapter. The API applies a request-body size limit and a per-worker concurrent
+request cap, but these are not a general abuse-control policy. Tenant files are local application partitions, not a
 hardened security boundary between hostile workloads or administrators with
 access to the process and database directory. The API is not a production
 financial execution service. A production deployment must supply
@@ -560,8 +560,13 @@ controls. Browser origins are denied unless explicitly configured with
 
 The API rejects request bodies larger than 1 MiB by default before JSON parsing.
 Embedding hosts can set `max_request_bytes` in `create_app` to a positive byte
-limit appropriate for their deployment. This bounds an individual request body;
-it does not provide connection, concurrency, rate, or aggregate memory limits.
+limit appropriate for their deployment. It also limits simultaneous requests
+per API worker to 100 by default; set `CONTINUITY_MAX_CONCURRENT_REQUESTS` or
+pass `max_concurrent_requests` to `create_app` to change that cap (valid range:
+1–10000). Requests that cannot acquire capacity within 50 ms receive `503`
+with `Retry-After: 1`. Liveness and readiness probes bypass the cap. This is
+per-process backpressure only: it does not cap connections or coordinate workers,
+and it does not replace ingress rate limits, timeouts, or aggregate memory limits.
 
 
 ## Accountable inventory ownership

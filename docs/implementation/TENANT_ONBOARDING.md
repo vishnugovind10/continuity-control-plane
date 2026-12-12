@@ -13,6 +13,9 @@ to an institution-controlled configuration store. Replace every placeholder;
 never commit the populated file. Start with one exact tenant ID and use it
 consistently in the identity-provider claim, `CONTINUITY_OIDC_ALLOWED_TENANTS`,
 execution mapping, recovery keys and audit archive.
+Set `CONTINUITY_MAX_CONCURRENT_REQUESTS` to a value measured under expected
+load; its default of 100 applies per API process and does not coordinate
+capacity across workers.
 
 The `integrated` profile refuses to start unless it has OIDC, a provisioned
 tenant registry, an OIDC client allowlist, trusted snapshot and ledger sources,
