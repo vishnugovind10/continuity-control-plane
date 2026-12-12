@@ -125,6 +125,27 @@ containerized reference host passes these settings through from `.env`. These
 reader settings do not configure an execution adapter or recovery evidence
 verifier.
 
+Recovery approvals can also be enabled in the stock host by setting
+`CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT`,
+`CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN`, and
+`CONTINUITY_RECOVERY_EVIDENCE_KEYS` together. The key setting must be a JSON
+object mapping tenant IDs to source-ID/public-key maps when multiple tenants
+are provisioned. A flat source map is accepted only for a single-tenant host.
+At least the configured quorum of distinct 32-byte Ed25519 public keys is
+required for each configured tenant; the default quorum is two and can be
+changed with `CONTINUITY_RECOVERY_EVIDENCE_MINIMUM_SOURCES`.
+
+The reader POSTs `{"tenant_id":"...","evidence_refs":[...]}` to the fixed
+HTTPS endpoint using its service bearer token. The source must return
+`tenant_id`, the same ordered `evidence_refs`, and up to 64 signed statements.
+The envelope binds the response batch; each statement is then independently
+checked for its Ed25519 signature, intent/outcome/reference binding, freshness,
+and per-reference source quorum. Source keys must be distinct within a tenant.
+Incomplete settings, unprovisioned tenant keys, duplicate public keys, unsafe
+endpoints, or malformed configuration keep `/ready` unavailable. The source
+system must still authenticate its users, authorize tenant access, and verify
+the provider/ledger records it attests to.
+
 For an HTTP-backed source, `continuity.adapters.HttpJsonOperationalSnapshotProvider`
 posts the authenticated principal, tenant, intent and canonical intent digest to
 an operator-owned HTTPS endpoint. The response must echo those identity and
@@ -232,12 +253,11 @@ and validate its source adapters. The direct `*:breakglass` routes apply the
 transition with one operator and should be granted only under a local emergency
 policy. Neither workflow retries execution.
 
-The `continuity.api:app` environment factory supports authentication and local
-SQLite settings but does not load an evidence verifier from environment data.
-Recovery approvals through that factory return `503` until an embedding host
-creates the app in Python and supplies `recovery_evidence_verifier`. Do not
-replace the verifier with a request-body boolean or a self-reported source
-status.
+The `continuity.api:app` environment factory supports authentication, local
+SQLite settings, and optional source-backed snapshot, ledger and signed
+recovery evidence readers. Provider execution remains fixture-only through
+that factory. Do not replace the verifier with a request-body boolean or a
+self-reported source status.
 
 ### Signed recovery evidence adapter
 

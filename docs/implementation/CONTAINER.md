@@ -51,13 +51,18 @@ environment variables:
 | --- | --- | --- |
 | Operational snapshot | `CONTINUITY_SNAPSHOT_ENDPOINT` | `CONTINUITY_SNAPSHOT_SERVICE_TOKEN` |
 | Institutional ledger | `CONTINUITY_LEDGER_ENDPOINT` | `CONTINUITY_LEDGER_SERVICE_TOKEN` |
+| Recovery evidence | `CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT` | `CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN` |
 
-Both endpoints must use HTTPS outside loopback development. Snapshot responses
+All configured endpoints must use HTTPS outside loopback development. Snapshot responses
 are checked against `CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY`; both adapters bind
 responses to the authenticated tenant, principal and intent. Ledger access
 requires a configured snapshot source so reconciliation also loads operational
 observations. The stock container still uses the fixture execution adapter and
-does not configure provider execution or recovery evidence verification.
+does not configure provider execution. Recovery evidence also requires trusted
+Ed25519 public keys in `CONTINUITY_RECOVERY_EVIDENCE_KEYS`, scoped by tenant;
+the default minimum quorum is two distinct source keys per evidence reference.
+The source service must return signed statements in the documented response
+envelope; a TLS response alone does not satisfy recovery evidence verification.
 
 This is an integration and deployment reference, not an approved production
 execution service. A production host still needs institutional identity and

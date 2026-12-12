@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a tenant-bound HTTPS recovery evidence reader and environment configuration for maker-checker approvals; signed statements are checked against distinct tenant-scoped source keys and existing freshness/quorum rules.
 - Environment-based API and Compose configuration can now enable the existing tenant-bound HTTPS operational snapshot and ledger readers without custom Python host code; incomplete source settings fail readiness.
 - Added a hardened local Docker Compose reference host for the authenticated API, with persistent SQLite storage, OIDC configuration support, loopback-only binding and container build validation in CI.
 - Execution receipt, execution record, and evidence bundle schemas moved to 2.0 with normalized adapter outcomes. Legacy SQLite execution records migrate unknown provider statuses to `UNKNOWN` while retaining the raw value; regenerated signed scenarios and Vercel fixtures.

@@ -27,6 +27,8 @@ from pydantic import Field
 from continuity.adapters import (
     HttpJsonInstitutionalLedgerReader,
     HttpJsonOperationalSnapshotProvider,
+    HttpJsonRecoveryEvidenceReader,
+    SignedRecoveryEvidenceVerifier,
 )
 from continuity.engine import (
     assess_crypto_inventory,
@@ -453,6 +455,12 @@ def _service_from_environment() -> ApiService:
     snapshot_token = os.environ.get("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "")
     ledger_endpoint = os.environ.get("CONTINUITY_LEDGER_ENDPOINT", "")
     ledger_token = os.environ.get("CONTINUITY_LEDGER_SERVICE_TOKEN", "")
+    recovery_endpoint = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT", "")
+    recovery_token = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN", "")
+    recovery_keys_json = os.environ.get("CONTINUITY_RECOVERY_EVIDENCE_KEYS", "")
+    recovery_minimum_sources_raw = os.environ.get(
+        "CONTINUITY_RECOVERY_EVIDENCE_MINIMUM_SOURCES", "2"
+    )
     if bool(snapshot_endpoint) != bool(snapshot_token):
         raise RuntimeError(
             "CONTINUITY_SNAPSHOT_ENDPOINT and CONTINUITY_SNAPSHOT_SERVICE_TOKEN "
@@ -466,9 +474,16 @@ def _service_from_environment() -> ApiService:
         raise RuntimeError(
             "source-backed ledger reconciliation requires an operational snapshot source"
         )
+    recovery_settings = (recovery_endpoint, recovery_token, recovery_keys_json)
+    if any(recovery_settings) and not all(recovery_settings):
+        raise RuntimeError(
+            "recovery evidence endpoint, service token, and trusted source keys "
+            "must be configured together"
+        )
     try:
         configured = json.loads(raw_credentials) if raw_credentials else {}
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
+        raw_recovery_keys = json.loads(recovery_keys_json) if recovery_keys_json else {}
         raw_allowed_tenants = os.environ.get("CONTINUITY_OIDC_ALLOWED_TENANTS", "")
         allowed_tenants = (
             frozenset(value.strip() for value in raw_allowed_tenants.split(",") if value.strip())
@@ -483,7 +498,42 @@ def _service_from_environment() -> ApiService:
             )
             for token_id, entry in configured.items()
         }
+        provisioned_tenants = allowed_tenants or frozenset(
+            credential.tenant_id for credential in credentials.values()
+        )
         public_key = bytes.fromhex(raw_public_key)
+        recovery_minimum_sources = int(recovery_minimum_sources_raw)
+        if not 1 <= recovery_minimum_sources <= 64:
+            raise ValueError("recovery minimum source count must be between 1 and 64")
+        if raw_recovery_keys:
+            if not isinstance(raw_recovery_keys, dict):
+                raise ValueError("recovery source keys must be a JSON object")
+            if all(isinstance(value, str) for value in raw_recovery_keys.values()):
+                if len(provisioned_tenants) != 1:
+                    raise ValueError(
+                        "multi-tenant recovery source keys must be configured per tenant"
+                    )
+                raw_recovery_keys = {next(iter(provisioned_tenants)): raw_recovery_keys}
+            if not all(isinstance(value, dict) for value in raw_recovery_keys.values()):
+                raise ValueError("recovery source keys must be flat or tenant-scoped maps")
+            if not set(raw_recovery_keys).issubset(provisioned_tenants):
+                raise ValueError("recovery source keys reference an unprovisioned tenant")
+            recovery_keys_by_tenant = {
+                tenant_id: {
+                    source_id: bytes.fromhex(public_hex)
+                    for source_id, public_hex in source_keys.items()
+                }
+                for tenant_id, source_keys in raw_recovery_keys.items()
+            }
+            if any(
+                len(source_keys) < recovery_minimum_sources
+                for source_keys in recovery_keys_by_tenant.values()
+            ):
+                raise ValueError(
+                    "each recovery tenant needs at least the configured number of trusted sources"
+                )
+        else:
+            recovery_keys_by_tenant = {}
         snapshot_provider = (
             HttpJsonOperationalSnapshotProvider(
                 snapshot_endpoint, snapshot_token, public_key
@@ -494,6 +544,22 @@ def _service_from_environment() -> ApiService:
         ledger_reader = (
             HttpJsonInstitutionalLedgerReader(ledger_endpoint, ledger_token)
             if ledger_endpoint
+            else None
+        )
+        recovery_reader = (
+            HttpJsonRecoveryEvidenceReader(recovery_endpoint, recovery_token)
+            if recovery_endpoint
+            else None
+        )
+        recovery_verifier = (
+            SignedRecoveryEvidenceVerifier(
+                recovery_reader,
+                recovery_keys_by_tenant,
+                max_age_seconds=60,
+                future_skew_seconds=30,
+                minimum_sources=recovery_minimum_sources,
+            )
+            if recovery_reader is not None
             else None
         )
         discovery_keys = {
@@ -529,6 +595,7 @@ def _service_from_environment() -> ApiService:
             institutional_ledger_entry_provider=(
                 ledger_reader.get_entry if ledger_reader is not None else None
             ),
+            recovery_evidence_verifier=recovery_verifier,
         )
     except ValueError as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error

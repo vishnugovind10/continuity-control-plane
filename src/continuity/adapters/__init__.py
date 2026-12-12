@@ -12,11 +12,13 @@ from continuity.adapters.recovery_evidence import (
     verify_recovery_evidence_statements,
     verify_recovery_evidence_verification,
 )
+from continuity.adapters.recovery_evidence_http import HttpJsonRecoveryEvidenceReader
 
 __all__ = [
     "HttpJsonExecutionAdapter",
     "HttpJsonOperationalSnapshotProvider",
     "HttpJsonInstitutionalLedgerReader",
+    "HttpJsonRecoveryEvidenceReader",
     "ExecutionNotAccepted",
     "SafeFailoverExecutionAdapter",
     "RecoveryEvidenceReader",

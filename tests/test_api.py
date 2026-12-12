@@ -18,6 +18,8 @@ from continuity.adapters import (
     HttpJsonExecutionAdapter,
     HttpJsonInstitutionalLedgerReader,
     HttpJsonOperationalSnapshotProvider,
+    HttpJsonRecoveryEvidenceReader,
+    SignedRecoveryEvidenceVerifier,
     sign_recovery_evidence_statement,
     verify_recovery_evidence_verification,
 )
@@ -124,6 +126,9 @@ def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypa
         "CONTINUITY_OIDC_AUDIENCE",
         "CONTINUITY_OIDC_JWKS_URI",
         "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
     ):
         monkeypatch.delenv(name, raising=False)
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -162,6 +167,104 @@ def test_environment_api_configures_tenant_bound_http_sources(tmp_path, monkeypa
         )
 
 
+def test_environment_api_configures_tenant_scoped_recovery_verifier(
+    tmp_path, monkeypatch
+) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_SNAPSHOT_ENDPOINT",
+        "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
+        "CONTINUITY_LEDGER_ENDPOINT",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    mandate_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    source_private_keys = {
+        "provider-status-reader": bytes.fromhex("61" * 32),
+        "independent-ledger-reader": bytes.fromhex("62" * 32),
+    }
+    source_public_keys = {
+        source_id: Ed25519PrivateKey.from_private_bytes(private_key)
+        .public_key()
+        .public_bytes_raw()
+        .hex()
+        for source_id, private_key in source_private_keys.items()
+    }
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps(
+            {
+                "local-operator": {
+                    "token": FULL_TOKEN,
+                    "tenant_id": "institution-a",
+                    "scopes": ["recovery:read", "recovery:review"],
+                }
+            }
+        ),
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        mandate_key.public_key().public_bytes_raw().hex(),
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "recovery-api.sqlite3"))
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "https://evidence.example/recovery-statements",
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN", "recovery-evidence-service-token"
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
+        json.dumps({"institution-a": source_public_keys}),
+    )
+
+    app = create_app()
+    with TestClient(app) as client:
+        response = client.get("/ready")
+        assert response.status_code == 200, response.text
+        verifier = app.state.api_service.recovery_evidence_verifier
+        assert isinstance(verifier, SignedRecoveryEvidenceVerifier)
+        assert isinstance(verifier.reader, HttpJsonRecoveryEvidenceReader)
+        assert verifier.minimum_sources == 2
+        assert set(verifier.trusted_source_keys_by_tenant) == {"institution-a"}
+
+
+def test_environment_api_rejects_recovery_reader_without_trusted_source_keys(
+    tmp_path, monkeypatch
+) -> None:
+    for name in (
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    monkeypatch.setenv(
+        "CONTINUITY_API_TOKENS",
+        json.dumps({"local-operator": {"token": FULL_TOKEN, "scopes": ["evaluate"]}}),
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", key.public_key().public_bytes_raw().hex()
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "incomplete-recovery.sqlite3"))
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "https://evidence.example/recovery-statements",
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN", "recovery-evidence-service-token"
+    )
+    monkeypatch.delenv("CONTINUITY_RECOVERY_EVIDENCE_KEYS", raising=False)
+
+    with TestClient(create_app()) as client:
+        assert client.get("/ready").status_code == 503
+
+
 @pytest.mark.parametrize(
     ("endpoint_name", "token_name", "endpoint_value", "token_value"),
     (
@@ -191,6 +294,9 @@ def test_environment_api_rejects_incomplete_http_source_settings(
         "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
         "CONTINUITY_LEDGER_ENDPOINT",
         "CONTINUITY_LEDGER_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
     ):
         monkeypatch.delenv(name, raising=False)
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))

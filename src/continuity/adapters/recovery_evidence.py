@@ -58,6 +58,11 @@ class SignedRecoveryEvidenceVerifier:
                 for source_id, key in keys.items()
             ):
                 raise ValueError("trusted source IDs and 32-byte Ed25519 public keys are required")
+            if any(
+                len(set(keys.values())) != len(keys)
+                for keys in nested.values()
+            ):
+                raise ValueError("each recovery source must have a distinct public key")
             self.trusted_source_keys_by_tenant = {
                 tenant_id: dict(keys) for tenant_id, keys in nested.items()
             }
@@ -69,6 +74,8 @@ class SignedRecoveryEvidenceVerifier:
                 for source_id, key in flat.items()
             ):
                 raise ValueError("trusted source IDs and 32-byte Ed25519 public keys are required")
+            if len(set(flat.values())) != len(flat):
+                raise ValueError("each recovery source must have a distinct public key")
             self.trusted_source_keys = dict(flat)
             self.trusted_source_keys_by_tenant = {}
         if max_age_seconds < 1 or future_skew_seconds < 0 or minimum_sources < 1:
