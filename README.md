@@ -26,6 +26,29 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 
 The ledger coordinates only one local SQLite database. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
 
+## Web workspace
+
+The Vercel-hosted React workspace provides an interactive view of the same synthetic scenario artifacts, lifecycle evidence, reference controls and downloadable evidence bundles. It has no production API, authentication, write path to financial systems or live provider adapters. New operation drafts are stored in browser `localStorage`; they are not shared with an institution, authorized or submitted. The static files in `web/public/scenarios/` mirror `artifacts/` so the Vercel project can build from `web/` alone.
+
+Run it locally with Node.js 20 or newer:
+
+```bash
+cd web
+npm ci
+npm run check:fixtures
+npm run dev
+npm test
+npm run build
+```
+
+After changing scenario generation, regenerate root artifacts and refresh the web copies before committing:
+
+```bash
+continuity run-all --output-dir artifacts
+cd web
+npm run sync:fixtures
+```
+
 ## Lifecycle
 
 ```mermaid

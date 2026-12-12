@@ -1,0 +1,121 @@
+{
+  "assurance_outcome": "ABSTAIN",
+  "assurance_reason_codes": [
+    "BENEFICIARY_SUBSTITUTION"
+  ],
+  "decision": "GO",
+  "evidence_bundle": {
+    "bundle_id": "bundle-intent-beneficiary-substitution",
+    "claims": {
+      "authorised_intent_sha256": "a0c35b0033bd302f500a9ad6d6350d7cb893eff8f0f91ede719caac79ce5cf20",
+      "institutional_ledger_amount": "25",
+      "institutional_ledger_beneficiary": "beneficiary-1"
+    },
+    "content_sha256": "c2464a6d99e547e49a2958b2d53058eebe25aa13b646dfa20cbe6fee32e867a7",
+    "decision": {
+      "decision_id": "decision-intent-beneficiary-substitution",
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "expires_at": "2026-01-01T13:00:00Z",
+      "intent_id": "intent-beneficiary-substitution",
+      "outcome": "GO",
+      "policy_version": "local-reference-v1",
+      "reason_codes": [],
+      "schema_version": "1.0"
+    },
+    "execution": {
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "substituted-beneficiary",
+      "execution_id": "exec-beneficiary-substitution",
+      "idempotency_key": "beneficiary-substitution",
+      "intent_id": "intent-beneficiary-substitution",
+      "network_finality": true,
+      "observed_at": "2026-01-01T00:00:00Z",
+      "schema_version": "1.0",
+      "status": "CONFIRMED"
+    },
+    "intent": {
+      "action": "transfer",
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "correlation_id": "corr-beneficiary-substitution",
+      "created_at": "2026-01-01T12:00:00Z",
+      "domain": "fixture-network",
+      "evidence_refs": [],
+      "expires_at": "2026-01-01T13:00:00Z",
+      "initiator": "agent-1",
+      "intent_id": "intent-beneficiary-substitution",
+      "intent_type": "asset_transfer",
+      "resource_id": "wallet-1",
+      "schema_version": "1.0",
+      "unit": "TOK"
+    },
+    "mandate_id": "mandate-demo",
+    "mandate_signature": {
+      "algorithm": "ed25519",
+      "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+      "schema_version": "1.0",
+      "signature": "8c04434909fb6c8419479a31ba6ee21b8e119f5afef842a1138b5ae68e86eafa802c8e6b9cd7d360624d2ae236370ccd8c5f779b3da9455473eecd34d0e99f0c"
+    },
+    "mandate_snapshot": {
+      "actions": [
+        "transfer"
+      ],
+      "assets": [
+        "TOK"
+      ],
+      "counterparties": [
+        "beneficiary-1"
+      ],
+      "delegation_depth": 2,
+      "mandate_id": "mandate-demo",
+      "max_exposure": "100",
+      "max_transaction": "50",
+      "parent_mandate_id": null,
+      "resources": [
+        "wallet-1"
+      ],
+      "revoked": false,
+      "schema_version": "1.0",
+      "subject": "agent-1",
+      "valid_from": "2025-12-31T12:00:00Z",
+      "valid_until": "2026-01-02T12:00:00Z"
+    },
+    "observations": [
+      {
+        "fresh": true,
+        "observation_id": "obs-beneficiary-substitution",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "provenance": "independent-fixture-source",
+        "schema_version": "1.0",
+        "source": "fixture-observer",
+        "status": "FINALIZED",
+        "subject": "fixture-network"
+      }
+    ],
+    "reconciliation": {
+      "institutional_settlement": false,
+      "intent_id": "intent-beneficiary-substitution",
+      "network_finality": true,
+      "reason_codes": [
+        "BENEFICIARY_SUBSTITUTION"
+      ],
+      "reconciliation_id": "recon-intent-beneficiary-substitution",
+      "schema_version": "1.0",
+      "status": "MISMATCHED"
+    },
+    "schema_version": "1.0",
+    "signature": "6f08989e56b3871dabfe1a25fe9807d473b1181285715228814321ed51a2c2633f59f4c46c30e3f3cdb2f48f0f155b9b2a6b6b69c51acd1c94c82ca49be44001",
+    "signature_algorithm": "ed25519",
+    "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
+  },
+  "evidence_integrity": "VERIFIED_INTEGRITY",
+  "execution_status": "CONFIRMED",
+  "institutional_settlement": false,
+  "intent_id": "intent-beneficiary-substitution",
+  "network_finality": true,
+  "reason_codes": [],
+  "reconciliation_status": "MISMATCHED",
+  "scenario": "beneficiary-substitution"
+}

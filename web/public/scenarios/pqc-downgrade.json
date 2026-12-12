@@ -1,0 +1,104 @@
+{
+  "assurance_outcome": "NO_GO",
+  "assurance_reason_codes": [
+    "CRYPTOGRAPHIC_DOWNGRADE"
+  ],
+  "decision": "NO_GO",
+  "evidence_bundle": {
+    "bundle_id": "bundle-intent-pqc-downgrade",
+    "claims": {
+      "authorised_intent_sha256": "e0a92d7d9ebcd86e3c2c98256fc15a701519ac1fb88230eab6949d96b30668bc",
+      "institutional_ledger_amount": null,
+      "institutional_ledger_beneficiary": null
+    },
+    "content_sha256": "e1b2a7db266eb9e1a086a3d62f79bd3cddfac90f43fce4ee781d0f901e403dff",
+    "decision": {
+      "decision_id": "decision-intent-pqc-downgrade",
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "expires_at": "2026-01-01T13:00:00Z",
+      "intent_id": "intent-pqc-downgrade",
+      "outcome": "NO_GO",
+      "policy_version": "local-reference-v1",
+      "reason_codes": [
+        "CRYPTOGRAPHIC_DOWNGRADE"
+      ],
+      "schema_version": "1.0"
+    },
+    "execution": null,
+    "intent": {
+      "action": "transfer",
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "correlation_id": "corr-pqc-downgrade",
+      "created_at": "2026-01-01T12:00:00Z",
+      "domain": "fixture-network",
+      "evidence_refs": [],
+      "expires_at": "2026-01-01T13:00:00Z",
+      "initiator": "agent-1",
+      "intent_id": "intent-pqc-downgrade",
+      "intent_type": "asset_transfer",
+      "resource_id": "wallet-1",
+      "schema_version": "1.0",
+      "unit": "TOK"
+    },
+    "mandate_id": "mandate-demo",
+    "mandate_signature": {
+      "algorithm": "ed25519",
+      "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+      "schema_version": "1.0",
+      "signature": "8c04434909fb6c8419479a31ba6ee21b8e119f5afef842a1138b5ae68e86eafa802c8e6b9cd7d360624d2ae236370ccd8c5f779b3da9455473eecd34d0e99f0c"
+    },
+    "mandate_snapshot": {
+      "actions": [
+        "transfer"
+      ],
+      "assets": [
+        "TOK"
+      ],
+      "counterparties": [
+        "beneficiary-1"
+      ],
+      "delegation_depth": 2,
+      "mandate_id": "mandate-demo",
+      "max_exposure": "100",
+      "max_transaction": "50",
+      "parent_mandate_id": null,
+      "resources": [
+        "wallet-1"
+      ],
+      "revoked": false,
+      "schema_version": "1.0",
+      "subject": "agent-1",
+      "valid_from": "2025-12-31T12:00:00Z",
+      "valid_until": "2026-01-02T12:00:00Z"
+    },
+    "observations": [
+      {
+        "fresh": true,
+        "observation_id": "obs-pqc-downgrade",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "provenance": "independent-fixture-source",
+        "schema_version": "1.0",
+        "source": "fixture-observer",
+        "status": "FINALIZED",
+        "subject": "fixture-network"
+      }
+    ],
+    "reconciliation": null,
+    "schema_version": "1.0",
+    "signature": "716deb064017674ebe1c242de6e6f83e7cb1fdcec91fbab250eb7357d36482e5e3bfaee636d3e258f64bacba8d4d40701f0187681816d7ab7f418ac8c17a740d",
+    "signature_algorithm": "ed25519",
+    "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
+  },
+  "evidence_integrity": "VERIFIED_INTEGRITY",
+  "execution_status": "NOT_SUBMITTED",
+  "institutional_settlement": false,
+  "intent_id": "intent-pqc-downgrade",
+  "network_finality": false,
+  "reason_codes": [
+    "CRYPTOGRAPHIC_DOWNGRADE"
+  ],
+  "reconciliation_status": "NOT_STARTED",
+  "scenario": "pqc-downgrade"
+}

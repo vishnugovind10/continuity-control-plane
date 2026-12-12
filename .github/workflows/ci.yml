@@ -21,3 +21,16 @@ jobs:
       - run: pip-audit
       - run: continuity run-all --output-dir artifacts
       - run: for f in artifacts/*.json; do continuity verify-evidence "$f"; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run check:fixtures
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run build
+        working-directory: web
