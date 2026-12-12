@@ -57,11 +57,13 @@ from continuity.models import (
     Observation,
     Reconciliation,
     ReconciliationRules,
+    RecoveryEvidenceStatement,
     RecoveryEvidenceVerification,
     RecoveryRequest,
     RecoveryRequestSubmission,
     RecoveryReviewRequest,
     SignatureEnvelope,
+    SignedRecoveryEvidenceStatement,
     StateEvent,
 )
 from continuity.scenarios import NOW, SCENARIOS, _base, run_scenario
@@ -767,6 +769,8 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "observation.schema.json": Observation,
         "state-event.schema.json": StateEvent,
         "recovery-evidence-verification.schema.json": RecoveryEvidenceVerification,
+        "recovery-evidence-statement.schema.json": RecoveryEvidenceStatement,
+        "signed-recovery-evidence-statement.schema.json": SignedRecoveryEvidenceStatement,
         "recovery-request.schema.json": RecoveryRequest,
         "recovery-request-submission.schema.json": RecoveryRequestSubmission,
         "recovery-review.schema.json": RecoveryReviewRequest,

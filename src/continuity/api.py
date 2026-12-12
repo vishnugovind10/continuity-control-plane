@@ -334,6 +334,7 @@ class ApiService:
     operational_snapshot_provider: OperationalSnapshotProvider | None = None
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None
     recovery_evidence_max_age_seconds: int = 60
+    recovery_evidence_future_skew_seconds: int = 30
     actor_id: str | None = None
     identity: ApiIdentity | None = None
 
@@ -488,6 +489,7 @@ def _create_service(
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
     recovery_evidence_max_age_seconds: int = 60,
+    recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
 ) -> ApiService:
     credentials = dict(credentials or {})
@@ -495,6 +497,8 @@ def _create_service(
         raise ValueError("API authentication and a 32-byte trusted mandate key are required")
     if recovery_evidence_max_age_seconds < 1:
         raise ValueError("recovery evidence maximum age must be positive")
+    if recovery_evidence_future_skew_seconds < 0:
+        raise ValueError("recovery evidence future skew cannot be negative")
     seen_tokens: set[str] = set()
     for token_id, credential in credentials.items():
         if not token_id.strip() or len(credential.token) < 32:
@@ -534,6 +538,7 @@ def _create_service(
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
         recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
+        recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
     )
 
 
@@ -548,6 +553,7 @@ def create_app(
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
     recovery_evidence_max_age_seconds: int = 60,
+    recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
     max_request_bytes: int = 1_048_576,
 ) -> FastAPI:
@@ -556,6 +562,8 @@ def create_app(
         raise ValueError("max_request_bytes must be positive")
     if recovery_evidence_max_age_seconds < 1:
         raise ValueError("recovery evidence maximum age must be positive")
+    if recovery_evidence_future_skew_seconds < 0:
+        raise ValueError("recovery evidence future skew cannot be negative")
     if (credentials is None) != (trusted_public_key is None):
         raise ValueError("credentials and trusted_public_key must be provided together")
 
@@ -586,6 +594,7 @@ def create_app(
             operational_snapshot_provider=operational_snapshot_provider,
             recovery_evidence_verifier=recovery_evidence_verifier,
             recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
+            recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
             execution_adapter=execution_adapter,
         )
         if credentials is not None and trusted_public_key is not None
@@ -924,14 +933,30 @@ def create_app(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="recovery verifier returned an invalid result",
                 )
-            verification_age = (
-                principal.service.clock() - evidence_verification.verified_at
-            ).total_seconds()
+            now = principal.service.clock()
+            verification_age = (now - evidence_verification.verified_at).total_seconds()
+            signed_statements = tuple(
+                item.statement for item in evidence_verification.attestations
+            )
+            signed_refs = {statement.evidence_ref for statement in signed_statements}
+            signed_sources = {statement.source_id for statement in signed_statements}
+            statement_binding_matches = all(
+                statement.intent_id == request_record.intent_id
+                and statement.outcome == request_record.outcome
+                and statement.evidence_ref in request_record.evidence_refs
+                and -principal.service.recovery_evidence_future_skew_seconds
+                <= (now - statement.observed_at).total_seconds()
+                <= principal.service.recovery_evidence_max_age_seconds
+                for statement in signed_statements
+            )
             if (
                 not evidence_verification.verified
                 or evidence_verification.intent_id != request_record.intent_id
                 or evidence_verification.outcome != request_record.outcome
                 or evidence_verification.evidence_refs != request_record.evidence_refs
+                or signed_refs != set(request_record.evidence_refs)
+                or signed_sources != set(evidence_verification.source_ids)
+                or not statement_binding_matches
                 or verification_age < 0
                 or verification_age > principal.service.recovery_evidence_max_age_seconds
             ):

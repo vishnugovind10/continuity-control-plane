@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "statement_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Statement Id",
+      "type": "string"
+    },
+    "source_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Source Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "EXECUTED",
+        "FAILED",
+        "SETTLED"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "evidence_ref": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Evidence Ref",
+      "type": "string"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "statement_id",
+    "source_id",
+    "intent_id",
+    "outcome",
+    "evidence_ref",
+    "observed_at"
+  ],
+  "title": "RecoveryEvidenceStatement",
+  "type": "object"
+}

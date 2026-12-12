@@ -375,6 +375,21 @@ class CryptoInventoryAssessment(StrictModel):
     )
 
 
+class RecoveryEvidenceStatement(StrictModel):
+    schema_version: str = "1.0"
+    statement_id: str = Field(min_length=1, max_length=256)
+    source_id: str = Field(min_length=1, max_length=256)
+    intent_id: str = Field(min_length=1, max_length=256)
+    outcome: Literal["EXECUTED", "FAILED", "SETTLED"]
+    evidence_ref: str = Field(min_length=1, max_length=512)
+    observed_at: datetime
+
+
+class SignedRecoveryEvidenceStatement(StrictModel):
+    statement: RecoveryEvidenceStatement
+    signature: str = Field(pattern=r"^[0-9a-fA-F]{128}$")
+
+
 class RecoveryEvidenceVerification(StrictModel):
     verification_id: str = Field(min_length=1, max_length=256)
     verified: bool
@@ -384,8 +399,9 @@ class RecoveryEvidenceVerification(StrictModel):
         min_length=1, max_length=32
     )
     source_ids: tuple[Annotated[str, Field(min_length=1, max_length=256)], ...] = Field(
-        min_length=1, max_length=16
+        default=(), max_length=16
     )
+    attestations: tuple[SignedRecoveryEvidenceStatement, ...] = Field(default=(), max_length=64)
     verified_at: datetime
     reason_codes: tuple[str, ...] = ()
 
@@ -401,11 +417,15 @@ class RecoveryEvidenceVerification(StrictModel):
             raise ValueError("verified results cannot include failure reason codes")
         if not self.verified and not self.reason_codes:
             raise ValueError("unverified results require a reason code")
+        if self.verified and (not self.source_ids or not self.attestations):
+            raise ValueError("verified results require signed source attestations")
+        if len(self.source_ids) != len(set(self.source_ids)):
+            raise ValueError("verification source IDs must be unique")
         return self
 
 
 class StateEvent(StrictModel):
-    schema_version: str = "1.3"
+    schema_version: str = "1.4"
     event_id: str
     intent_id: str
     correlation_id: str | None = None

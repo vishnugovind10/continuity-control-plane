@@ -10,6 +10,7 @@ from pathlib import Path
 
 import typer
 
+from continuity.adapters import verify_recovery_evidence_verification
 from continuity.engine import (
     assess_crypto_inventory,
     evaluate,
@@ -24,6 +25,8 @@ from continuity.models import (
     EvidenceBundle,
     Intent,
     Mandate,
+    RecoveryEvidenceVerification,
+    RecoveryRequest,
     StateEvent,
 )
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
@@ -213,6 +216,54 @@ def verify(path: Path) -> None:
         typer.echo(json.dumps({"valid": False, "reason": "INVALID_SCHEMA", "detail": str(error)}))
         raise typer.Exit(1) from error
     typer.echo(json.dumps({"valid": valid, "reason": reason}))
+    if not valid:
+        raise typer.Exit(1)
+
+
+@app.command("verify-recovery-evidence")
+def verify_recovery_evidence(
+    verification_path: Path,
+    request_path: Path,
+    trusted_source_keys: Path = typer.Option(..., "--trusted-source-keys"),
+    max_age_seconds: int = typer.Option(60, "--max-age-seconds", min=1),
+    future_skew_seconds: int = typer.Option(30, "--future-skew-seconds", min=0),
+    minimum_sources: int = typer.Option(2, "--minimum-sources", min=1),
+) -> None:
+    """Independently verify signed recovery evidence from saved API outputs."""
+    try:
+        verification_payload = json.loads(verification_path.read_text(encoding="utf-8"))
+        if isinstance(verification_payload, dict):
+            if "evidence_verification" in verification_payload:
+                verification_payload = verification_payload["evidence_verification"]
+            elif "events" in verification_payload:
+                candidates = [
+                    event.get("evidence_verification")
+                    for event in verification_payload["events"]
+                    if isinstance(event, dict) and event.get("evidence_verification")
+                ]
+                if not candidates:
+                    raise ValueError("lifecycle output contains no recovery verification")
+                verification_payload = candidates[-1]
+        request_payload = json.loads(request_path.read_text(encoding="utf-8"))
+        if isinstance(request_payload, dict) and "request" in request_payload:
+            request_payload = request_payload["request"]
+        key_payload = json.loads(trusted_source_keys.read_text(encoding="utf-8"))
+        keys = {source_id: bytes.fromhex(value) for source_id, value in key_payload.items()}
+        verification = RecoveryEvidenceVerification.model_validate(verification_payload)
+        request = RecoveryRequest.model_validate(request_payload)
+        valid, reasons = verify_recovery_evidence_verification(
+            verification,
+            request,
+            keys,
+            now=datetime.now(UTC),
+            max_age_seconds=max_age_seconds,
+            future_skew_seconds=future_skew_seconds,
+            minimum_sources=minimum_sources,
+        )
+    except Exception as error:
+        typer.echo(json.dumps({"valid": False, "reason_codes": ["INVALID_INPUT"]}))
+        raise typer.Exit(1) from error
+    typer.echo(json.dumps({"valid": valid, "reason_codes": list(reasons)}))
     if not valid:
         raise typer.Exit(1)
 

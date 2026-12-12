@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import threading
 from datetime import UTC, datetime, timedelta
@@ -13,7 +14,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from jwt import PyJWKClient
 
-from continuity.adapters import HttpJsonExecutionAdapter
+from continuity.adapters import (
+    HttpJsonExecutionAdapter,
+    sign_recovery_evidence_statement,
+    verify_recovery_evidence_verification,
+)
 from continuity.api import (
     ApiCredential,
     JwtAccessTokenAuthenticator,
@@ -28,7 +33,9 @@ from continuity.models import (
     ExecutionReceipt,
     InstitutionalLedgerEntry,
     Observation,
+    RecoveryEvidenceStatement,
     RecoveryEvidenceVerification,
+    RecoveryRequest,
     StateEvent,
 )
 from continuity.reference_host import build_demo_app
@@ -775,17 +782,43 @@ def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> Non
 
     verifier_matches = False
     verification_time = NOW
+    recovery_source_keys = {
+        "provider-status-reader": bytes.fromhex("61" * 32),
+        "independent-ledger-reader": bytes.fromhex("62" * 32),
+    }
 
     def verify_recovery_evidence(_identity, request):
+        references = request.evidence_refs if verifier_matches else ("different-evidence",)
+        attestations = tuple(
+            sign_recovery_evidence_statement(
+                RecoveryEvidenceStatement(
+                    statement_id=f"statement-{request.request_id}-{index}",
+                    source_id=source_id,
+                    intent_id=request.intent_id,
+                    outcome=request.outcome,
+                    evidence_ref=reference,
+                    observed_at=NOW,
+                ),
+                private_key,
+            )
+            for index, (source_id, private_key) in enumerate(recovery_source_keys.items())
+            for reference in references
+        )
         return RecoveryEvidenceVerification(
-            verification_id=f"verification-{request.request_id}",
+                verification_id=hashlib.sha256(
+                    canonical_json(
+                        {
+                            "request_id": request.request_id,
+                            "statements": [item.model_dump(mode="json") for item in attestations],
+                        }
+                    )
+                ).hexdigest(),
             verified=True,
             intent_id=request.intent_id,
             outcome=request.outcome,
-            evidence_refs=(
-                request.evidence_refs if verifier_matches else ("different-evidence",)
-            ),
+            evidence_refs=request.evidence_refs,
             source_ids=("provider-status-reader", "independent-ledger-reader"),
+            attestations=attestations,
             verified_at=verification_time,
         )
 
@@ -904,13 +937,29 @@ def test_recovery_workflow_requires_distinct_maker_and_reviewer(tmp_path) -> Non
             state["events"][-1]["review_reason"]
             == "The evidence has been independently reviewed."
         )
-        assert state["events"][-1]["evidence_verification"]["verification_id"] == (
-            "verification-recovery-request-1"
-        )
+        assert len(state["events"][-1]["evidence_verification"]["verification_id"]) == 64
         assert state["events"][-1]["evidence_verification"]["source_ids"] == [
             "provider-status-reader",
             "independent-ledger-reader",
         ]
+        request_record = app.state.api_service.store.recovery_request("recovery-request-1")
+        evidence_verification = RecoveryEvidenceVerification.model_validate(
+            state["events"][-1]["evidence_verification"]
+        )
+        trusted_source_public_keys = {
+            source_id: Ed25519PrivateKey.from_private_bytes(private_key)
+            .public_key()
+            .public_bytes_raw()
+            for source_id, private_key in recovery_source_keys.items()
+        }
+        assert isinstance(request_record, RecoveryRequest)
+        assert verify_recovery_evidence_verification(
+            evidence_verification,
+            request_record,
+            trusted_source_public_keys,
+            now=NOW,
+            minimum_sources=2,
+        ) == (True, ())
         assert state["reservation_held"] is True
 
         events = app.state.api_service.store.events(intent.intent_id)

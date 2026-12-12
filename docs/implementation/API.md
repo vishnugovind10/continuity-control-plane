@@ -124,7 +124,9 @@ references, intent, or outcome. Configure `recovery_evidence_verifier` when
 creating the app. It receives the authenticated reviewer identity and pending
 request and must authenticate and inspect authoritative source records. The API
 checks result binding and freshness (60 seconds by default, configurable with
-`recovery_evidence_max_age_seconds`) before allowing the state change. This
+`recovery_evidence_max_age_seconds`, with 30 seconds of future clock skew by
+default, configurable with `recovery_evidence_future_skew_seconds`) before
+allowing the state change. This
 callback boundary does not make a verifier implementation trustworthy by
 itself. The institution must configure separate maker and reviewer identities
 and validate its source adapters. The direct `*:breakglass` routes apply the
@@ -137,6 +139,45 @@ Recovery approvals through that factory return `503` until an embedding host
 creates the app in Python and supplies `recovery_evidence_verifier`. Do not
 replace the verifier with a request-body boolean or a self-reported source
 status.
+
+### Signed recovery evidence adapter
+
+`continuity.adapters.SignedRecoveryEvidenceVerifier` provides the concrete
+Ed25519 verification layer. Supply a `RecoveryEvidenceReader` that retrieves
+signed `SignedRecoveryEvidenceStatement` records for the authenticated tenant
+and requested references, plus an explicit map of trusted `source_id` values
+to 32-byte Ed25519 public keys. Keys can be configured per tenant; do not share
+a source key across tenant boundaries unless the institution explicitly trusts
+that source across them. Each signed statement binds one evidence
+reference to an intent, outcome, source, unique statement ID, and observation
+time. The verifier rejects untrusted keys, invalid signatures, duplicate
+statement IDs, mismatched intent/outcome/reference, stale or excessively future statements,
+missing reference coverage, and a failure to meet the configured minimum
+distinct-source quorum for every reference. The default quorum is two, maximum
+observation age is 60 seconds, and future clock skew is 30 seconds.
+
+The returned verification record retains the signed statements. Use
+`verify_recovery_evidence_verification` with the stored request and trusted
+public keys to recheck signatures, binding, freshness, and quorum offline. The
+adapter authenticates signed bytes against the configured key map; the embedding
+reader and key-administration process must establish that sources and keys are
+institutionally trusted. Signatures do not prove that the source report is
+truthful or that its signing system was uncompromised.
+
+To independently check a retrieved lifecycle response, save the JSON object
+returned by `GET /v1/intents/{intent_id}/state`, the request object returned by
+`GET /v1/recovery-requests/{request_id}`, and a JSON object mapping trusted
+source IDs to their public-key hex values. Then run:
+
+```powershell
+continuity verify-recovery-evidence lifecycle-state.json recovery-request.json `
+  --trusted-source-keys trusted-source-public-keys.json
+```
+
+The command selects the most recent recovery verification in the lifecycle
+response and checks source signatures, intent/outcome/reference binding,
+freshness, and the default two-source-per-reference quorum using the local
+clock. It accepts public keys only.
 
 Example execution-recovery submission:
 
