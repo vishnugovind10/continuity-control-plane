@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Validate container configuration
+        run: docker compose --env-file .env.example config --quiet
+      - name: Build API reference image
+        run: docker build --tag continuity-control-plane:ci .
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"

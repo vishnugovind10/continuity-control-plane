@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a hardened local Docker Compose reference host for the authenticated API, with persistent SQLite storage, OIDC configuration support, loopback-only binding and container build validation in CI.
 - Execution receipt, execution record, and evidence bundle schemas moved to 2.0 with normalized adapter outcomes. Legacy SQLite execution records migrate unknown provider statuses to `UNKNOWN` while retaining the raw value; regenerated signed scenarios and Vercel fixtures.
 - Added durable maker-checker requests for execution recovery and settlement, with self-approval and stale-state rejection. Approvals now require a fresh, request-bound result from an injected institutional evidence verifier; the verification provenance is retained in the hash-chained lifecycle event. The static workspace identifies the verifier/API integration boundary.
 - Recovery approval now fails closed when the verifier is missing or returns mismatched or stale evidence; updated the state-event schema, threat model and integration boundaries.

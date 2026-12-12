@@ -1,0 +1,38 @@
+services:
+  api:
+    build:
+      context: .
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CONTINUITY_API_TOKENS: ${CONTINUITY_API_TOKENS:-}
+      CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY: ${CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY:?Configure the trusted mandate public key}
+      CONTINUITY_OIDC_ISSUER: ${CONTINUITY_OIDC_ISSUER:-}
+      CONTINUITY_OIDC_AUDIENCE: ${CONTINUITY_OIDC_AUDIENCE:-}
+      CONTINUITY_OIDC_JWKS_URI: ${CONTINUITY_OIDC_JWKS_URI:-}
+      CONTINUITY_OIDC_TENANT_CLAIM: ${CONTINUITY_OIDC_TENANT_CLAIM:-tenant_id}
+      CONTINUITY_OIDC_ALLOWED_TENANTS: ${CONTINUITY_OIDC_ALLOWED_TENANTS:-}
+      CONTINUITY_API_DATABASE: /data/continuity-api.sqlite3
+    volumes:
+      - api-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  api-data:

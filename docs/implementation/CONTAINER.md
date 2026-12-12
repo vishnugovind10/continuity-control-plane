@@ -1,0 +1,56 @@
+# Containerized API reference host
+
+The repository includes a Docker image and Compose setup for running the
+authenticated FastAPI reference service in a local integration environment.
+The Vercel workspace remains a separate static synthetic demonstration; this
+container does not host or connect the website to the API.
+
+## Start locally
+
+Prerequisites are Docker Engine and the Docker Compose plugin. Copy the
+environment template and replace the token and mandate public-key placeholders
+with development credentials and the public key for the signer used by your
+local integration:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Generate a random development bearer token with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. The trusted
+mandate key must be the 32-byte Ed25519 public key corresponding to the
+signer's private key. Keep that private key outside this repository and outside
+the container. For OIDC, empty `CONTINUITY_API_TOKENS` and configure all three
+OIDC values plus the explicit `CONTINUITY_OIDC_ALLOWED_TENANTS` registry.
+
+Then start the service and check readiness:
+
+```powershell
+docker compose up --build -d
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8000/ready
+```
+
+The API binds only to loopback at `127.0.0.1:8000`. Compose stores SQLite data
+in the named `api-data` volume. `docker compose down` retains this volume;
+`docker compose down --volumes` removes it and permanently deletes its data.
+Back up the volume and separately retain the reconciliation and lifecycle head
+hashes outside the database if you need to detect tail truncation.
+
+## Container controls
+
+The image runs as UID 10001. Compose enables a read-only root filesystem,
+drops Linux capabilities, blocks privilege escalation, limits writable
+temporary storage, and publishes no network port beyond local loopback. The
+health check uses `/ready`, which verifies authentication/key configuration
+and SQLite initialization. The API still uses the fixture execution adapter
+unless an embedding host explicitly injects an operational adapter; the stock
+container does not load provider integrations from environment variables.
+
+This is an integration and deployment reference, not an approved production
+execution service. A production host still needs institutional identity and
+authorization, managed secrets and keys, hardened tenant storage isolation,
+network controls, request and concurrency limits, a durable managed datastore,
+backup/recovery operations, external audit anchoring, monitoring and tested
+provider adapters. Do not expose the local Compose endpoint to a public network
+or use it to move real assets.
