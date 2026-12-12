@@ -258,3 +258,54 @@ def test_anchor_cli_archives_once_and_reports_duplicate(tmp_path) -> None:
     verified = CliRunner().invoke(app, ["verify-checkpoint-archive", "--archive", str(archive)])
     assert verified.exit_code == 0
     assert json.loads(verified.output) == {"valid": True}
+
+
+def test_anchor_cli_uses_oidc_credentials_when_configured(tmp_path) -> None:
+    archive = tmp_path / "oidc-checkpoints.sqlite3"
+    args = [
+        "anchor-checkpoint",
+        "--api-url",
+        "https://api.example.test",
+        "--archive",
+        str(archive),
+    ]
+    env = {
+        "CONTINUITY_AUDIT_OIDC_TOKEN_URL": "https://identity.example.test/token",
+        "CONTINUITY_AUDIT_OIDC_CLIENT_ID": "archiver",
+        "CONTINUITY_AUDIT_OIDC_CLIENT_SECRET": "secret",
+    }
+    with (
+        patch(
+            "continuity.cli.fetch_oidc_client_credentials_token",
+            return_value="short-token",
+        ) as oidc,
+        patch("continuity.cli.fetch_checkpoint", return_value=_checkpoint()) as fetch,
+    ):
+        result = CliRunner().invoke(app, args, env=env)
+    assert result.exit_code == 0, result.output
+    oidc.assert_called_once_with(
+        "https://identity.example.test/token", "archiver", "secret",
+        scope="audit:anchor", resource=None,
+    )
+    fetch.assert_called_once_with("https://api.example.test", "short-token")
+
+
+def test_anchor_cli_rejects_static_and_oidc_credentials_together(tmp_path) -> None:
+    result = CliRunner().invoke(
+        app,
+        [
+            "anchor-checkpoint",
+            "--api-url",
+            "https://api.example.test",
+            "--archive",
+            str(tmp_path / "x.db"),
+        ],
+        env={
+            "CONTINUITY_AUDIT_API_TOKEN": "static-token",
+            "CONTINUITY_AUDIT_OIDC_TOKEN_URL": "https://identity.example.test/token",
+            "CONTINUITY_AUDIT_OIDC_CLIENT_ID": "archiver",
+            "CONTINUITY_AUDIT_OIDC_CLIENT_SECRET": "secret",
+        },
+    )
+    assert result.exit_code != 0
+    assert "exactly one" in result.output
