@@ -34,3 +34,18 @@ The gateway first claims each intent and idempotency key atomically in the lifec
 Replays return the stored decision and receipt when a result exists. If a claim has no result yet, the caller receives `ABSTAIN` and the last known state; it must inspect or reconcile the operation instead of dispatching again. Execution records are stored in the lifecycle SQLite database and are integrity-checked as typed contracts, but are not separately signed or tamper-proof.
 
 If the snapshot callback fails or returns the wrong type at either authorization checkpoint, the gateway records `ABSTAIN` with `OPERATIONAL_SNAPSHOT_UNAVAILABLE`, rejects the operation before dispatch, and releases any reservation already made. Evaluation requests also abstain when the source is unavailable. The callback should be read-only and may be called twice for one execution.
+
+## Safe provider failover
+
+`continuity.adapters.SafeFailoverExecutionAdapter` tries providers in order only
+when the previous adapter raises `ExecutionNotAccepted`. That exception is a
+strong adapter contract: use it only when provider-specific evidence proves the
+request was rejected before creating an execution. A timeout, lost connection,
+invalid response, or ordinary exception is ambiguous and stops the chain, so the
+gateway records `EXECUTION_UNKNOWN` without sending the request elsewhere.
+
+This prevents the duplicate-risk path where a provider accepts a request but its
+response is lost. The wrapper does not establish cross-provider idempotency or
+make an unsupported provider's rejection trustworthy. Hosts must implement and
+test the proof condition for each provider. The reference tests cover explicit
+rejection failover and verify that ambiguous failures never call the secondary.

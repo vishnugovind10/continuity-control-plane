@@ -22,6 +22,8 @@ Implemented: lifecycle events now carry a database-sequence-bound SHA-256 chain.
 
 Implemented: durable maker-checker API recovery for unknown execution and settlement. Request and review scopes are separate, self-approval is rejected, requests are bound to the expected lifecycle state, and a second principal's approval, the hash-chained lifecycle event, and reservation release commit atomically. The Ed25519 verifier checks signed source statements against trusted key IDs, request binding, freshness, reference coverage, and a per-reference distinct-source quorum; approvals fail closed without this verifier. Signed statements are retained for offline verification. Explicitly scoped break-glass routes remain available. The embedding institution must administer trusted source keys and operate authenticated readers and real-person identity binding.
 
+Implemented: ordered provider failover is allowed only after an adapter explicitly proves that its request was not accepted. Ambiguous outcomes such as timeouts stop failover and remain `EXECUTION_UNKNOWN`; see `docs/implementation/EXECUTION_GATEWAY.md`.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

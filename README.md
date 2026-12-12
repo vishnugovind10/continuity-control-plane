@@ -179,6 +179,14 @@ app = create_app(execution_adapter=HttpJsonExecutionAdapter(
 
 The endpoint and token above are placeholders; configure them from trusted server-side settings, never from a browser or public environment variable.
 
+For multiple execution providers, `SafeFailoverExecutionAdapter` advances only
+when an adapter raises `ExecutionNotAccepted`, which must mean provider evidence
+proves no execution was created. Timeouts, lost responses, malformed receipts,
+and other ambiguous failures stop at the first provider and remain
+`EXECUTION_UNKNOWN`; Continuity never sends those requests to a second provider.
+Provider-specific adapters must implement this proof carefully. A generic HTTP
+failure is not proof of non-acceptance.
+
 This repository does not provide production identity lifecycle management, live adapters, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The API supports local static bearer tokens or configured JWT access-token verification, credential-bound SQLite tenant files, and injectable operational-snapshot and execution-adapter interfaces. The default reference mode accepts caller-supplied economic snapshots and uses a fixture adapter; embedding services can replace these with server-side authority, economic state, and provider execution. Tenant files are an application partition, not a hardened boundary; do not expose the API as a production financial service.
 
 When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.

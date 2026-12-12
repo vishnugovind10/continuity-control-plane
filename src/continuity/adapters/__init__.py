@@ -1,5 +1,6 @@
 """Execution and observation adapter implementations."""
 
+from continuity.adapters.failover import ExecutionNotAccepted, SafeFailoverExecutionAdapter
 from continuity.adapters.http_execution import HttpJsonExecutionAdapter
 from continuity.adapters.recovery_evidence import (
     RecoveryEvidenceReader,
@@ -12,6 +13,8 @@ from continuity.adapters.recovery_evidence import (
 
 __all__ = [
     "HttpJsonExecutionAdapter",
+    "ExecutionNotAccepted",
+    "SafeFailoverExecutionAdapter",
     "RecoveryEvidenceReader",
     "RecoveryEvidenceUnavailable",
     "SignedRecoveryEvidenceVerifier",
