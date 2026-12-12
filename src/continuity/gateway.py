@@ -12,6 +12,7 @@ from continuity.engine import (
     FixtureAdapter,
     evaluate,
     intent_digest,
+    validate_mandate_chain,
     verify_mandate_signature,
 )
 from continuity.models import (
@@ -42,6 +43,8 @@ class OperationalSnapshot:
     observation_fresh: bool = False
     crypto_negotiated: str = "UNKNOWN"
     require_hybrid: bool = False
+    mandate_chain: tuple[Mandate, ...] = ()
+    mandate_chain_signatures: tuple[SignatureEnvelope, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -113,17 +116,57 @@ class ExecutionGateway:
                 evaluated_at=self.clock(),
                 expires_at=intent.expires_at,
             )
-        return evaluate(
-            intent,
-            snapshot.mandate,
-            now=self.clock(),
-            current_exposure=snapshot.current_exposure,
-            institutional_limit=snapshot.institutional_limit,
-            required_resource_access=snapshot.required_resource_access,
-            observation_fresh=snapshot.observation_fresh,
-            crypto_negotiated=snapshot.crypto_negotiated,
-            require_hybrid=snapshot.require_hybrid,
+        chain = snapshot.mandate_chain or (snapshot.mandate,)
+        if chain[-1] != snapshot.mandate or not validate_mandate_chain(chain):
+            return Decision(
+                decision_id=f"decision-{intent.intent_id}",
+                intent_id=intent.intent_id,
+                outcome=DecisionKind.NO_GO,
+                reason_codes=("DELEGATION_CHAIN_INVALID",),
+                evaluated_at=self.clock(),
+                expires_at=intent.expires_at,
+            )
+        approvals = snapshot.mandate_chain_signatures
+        if snapshot.mandate_chain and (
+            len(approvals) != len(chain)
+            or any(
+                not verify_mandate_signature(authority, approval, snapshot.trusted_public_key)
+                for authority, approval in zip(chain, approvals)
+            )
+        ):
+            return Decision(
+                decision_id=f"decision-{intent.intent_id}",
+                intent_id=intent.intent_id,
+                outcome=DecisionKind.NO_GO,
+                reason_codes=("MANDATE_CHAIN_SIGNATURE_INVALID",),
+                evaluated_at=self.clock(),
+                expires_at=intent.expires_at,
+            )
+        decisions = [
+            evaluate(
+                intent,
+                authority
+                if index == len(chain) - 1
+                else authority.model_copy(update={"subject": intent.initiator}),
+                now=self.clock(),
+                current_exposure=snapshot.current_exposure,
+                institutional_limit=snapshot.institutional_limit,
+                required_resource_access=snapshot.required_resource_access,
+                observation_fresh=snapshot.observation_fresh,
+                crypto_negotiated=snapshot.crypto_negotiated,
+                require_hybrid=snapshot.require_hybrid,
+            )
+            for index, authority in enumerate(chain)
+        ]
+        reasons = tuple(dict.fromkeys(reason for item in decisions for reason in item.reason_codes))
+        outcome = (
+            DecisionKind.NO_GO
+            if any(item.outcome == DecisionKind.NO_GO for item in decisions)
+            else DecisionKind.ABSTAIN
+            if any(item.outcome == DecisionKind.ABSTAIN for item in decisions)
+            else DecisionKind.GO
         )
+        return decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})
 
     def _reject(
         self,

@@ -62,6 +62,13 @@ def sign_mandate(mandate: Mandate, private_key: Ed25519PrivateKey) -> SignatureE
 def verify_mandate_signature(
     mandate: Mandate, signature: SignatureEnvelope | dict[str, str], trusted_public_key: bytes
 ) -> bool:
+    return verify_mandate_payload(canonical_json(mandate), signature, trusted_public_key)
+
+
+def verify_mandate_payload(
+    payload: bytes, signature: SignatureEnvelope | dict[str, str], trusted_public_key: bytes
+) -> bool:
+    """Verify a canonical mandate approval against the exact supplied payload bytes."""
     if isinstance(signature, dict):
         try:
             signature = SignatureEnvelope.model_validate(signature)
@@ -72,14 +79,40 @@ def verify_mandate_signature(
     if signature.public_key != trusted_public_key.hex():
         return False
     try:
+        mandate = Mandate.model_validate_json(payload)
+        if canonical_json(mandate) != payload:
+            return False
         Ed25519PublicKey.from_public_bytes(trusted_public_key).verify(
-            bytes.fromhex(signature.signature), canonical_json(mandate)
+            bytes.fromhex(signature.signature), payload
         )
         return True
     except (ValueError, KeyError):
         return False
     except Exception:
         return False
+
+
+def validate_mandate_chain(chain: tuple[Mandate, ...]) -> bool:
+    """Check root-to-leaf linkage and that every delegation narrows parent authority."""
+    if not chain or chain[0].parent_mandate_id is not None:
+        return False
+    for parent, child in zip(chain, chain[1:]):
+        if (
+            child.parent_mandate_id != parent.mandate_id
+            or parent.delegation_depth < 1
+            or child.delegation_depth != parent.delegation_depth - 1
+            or not child.resources <= parent.resources
+            or not child.actions <= parent.actions
+            or not child.assets <= parent.assets
+            or not child.counterparties <= parent.counterparties
+            or child.max_transaction > parent.max_transaction
+            or child.max_exposure > parent.max_exposure
+            or child.valid_from < parent.valid_from
+            or child.valid_until > parent.valid_until
+            or child.valid_from >= child.valid_until
+        ):
+            return False
+    return True
 
 
 def delegate_mandate(

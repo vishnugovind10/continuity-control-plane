@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from continuity.engine import (
     FixtureAdapter,
     ReservationLedger,
+    canonical_json,
     create_evidence,
     delegate_mandate,
     evaluate,
@@ -18,6 +19,7 @@ from continuity.engine import (
     sign_mandate,
     validate_transition,
     verify_evidence,
+    verify_mandate_payload,
     verify_mandate_signature,
 )
 from continuity.gateway import ExecutionGateway, OperationalSnapshot
@@ -177,6 +179,67 @@ def test_signature_detects_mandate_tampering() -> None:
     assert verify_mandate_signature(mandate, signature, public)
     altered = mandate.model_copy(update={"max_transaction": Decimal("1000")})
     assert not verify_mandate_signature(altered, signature, public)
+
+
+def test_mandate_approval_requires_the_exact_canonical_payload_bytes() -> None:
+    _, mandate = _base()
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2b" * 32))
+    signature = sign_mandate(mandate, key)
+    public = key.public_key().public_bytes_raw()
+    payload = canonical_json(mandate)
+
+    assert verify_mandate_payload(payload, signature, public)
+    assert not verify_mandate_payload(b" " + payload, signature, public)
+    assert not verify_mandate_payload(payload + b" ", signature, public)
+
+
+def test_gateway_evaluates_all_signed_mandate_ancestors() -> None:
+    intent, mandate = _base("delegated-gateway")
+    root = mandate.model_copy(
+        update={"mandate_id": "root-authority", "subject": "treasury", "delegation_depth": 2}
+    )
+    child = delegate_mandate(
+        root,
+        mandate_id="delegated-agent",
+        subject=intent.initiator,
+        resources=root.resources,
+        actions=root.actions,
+        assets=root.assets,
+        counterparties=root.counterparties,
+        max_transaction=Decimal("30"),
+        max_exposure=Decimal("60"),
+        valid_from=root.valid_from,
+        valid_until=root.valid_until,
+    )
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2c" * 32))
+
+    def snapshot(parent: Mandate) -> OperationalSnapshot:
+        return OperationalSnapshot(
+            mandate=child,
+            mandate_signature=sign_mandate(child, key),
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            available_balance=Decimal("100"),
+            observation_fresh=True,
+            mandate_chain=(parent, child),
+            mandate_chain_signatures=(sign_mandate(parent, key), sign_mandate(child, key)),
+        )
+
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot(root),
+        clock=lambda: NOW,
+        lifecycle=LifecycleStore(),
+    )
+    assert gateway.execute(intent, "delegated-gateway-key").state == "CONFIRMED"
+
+    revoked_root = root.model_copy(update={"revoked": True})
+    revoked_gateway = ExecutionGateway(
+        snapshots=lambda: snapshot(revoked_root),
+        clock=lambda: NOW,
+        lifecycle=LifecycleStore(),
+    )
+    revoked = revoked_gateway.execute(intent, "revoked-parent-key")
+    assert revoked.state == "REJECTED"
+    assert "MANDATE_REVOKED" in revoked.decision.reason_codes
 
 
 def test_network_finality_does_not_imply_settlement() -> None:

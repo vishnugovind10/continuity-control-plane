@@ -2,6 +2,16 @@
 
 `continuity.gateway.ExecutionGateway` demonstrates the control sequence around a fixture adapter:
 
+When a delegated mandate is supplied, the snapshot must include the complete
+root-to-leaf chain and a valid approval signature for every mandate. The gateway
+rejects broken links, widened child scope, invalid ancestor signatures, and
+revoked or out-of-window ancestors. Each ancestor is evaluated against the
+intent (with the leaf actor substituted only for the subject comparison), so
+limits and scopes intersect across the chain. `verify_mandate_payload()` also
+accepts serialized canonical JSON bytes and rejects any non-canonical byte
+representation before checking its signature. The typed gateway path constructs
+those canonical bytes from the validated snapshot.
+
 1. Record intent validation.
 2. Load a signed mandate and trusted public key; reject invalid signatures or non-`GO` decisions.
 3. Record authorization and reserve against the local SQLite reservation ledger.

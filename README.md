@@ -18,6 +18,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 
 - Strict Pydantic contracts for intents, mandates, decisions, execution receipts, observations, reconciliation and evidence.
 - Ed25519 signatures for mandate snapshots and evidence bundles.
+- Canonical-byte mandate approval verification and root-to-leaf delegated authority intersection, including ancestor signatures and revocation.
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
 - A durable SQLite lifecycle event log with serialized transitions, ordering, provenance, and replay-safe event IDs.
