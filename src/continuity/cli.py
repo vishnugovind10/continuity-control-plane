@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -51,18 +52,14 @@ app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine"
 @app.command("anchor-checkpoint")
 def anchor_checkpoint(
     api_url: str | None = typer.Option(None, "--api-url", envvar="CONTINUITY_AUDIT_API_URL"),
-    token: str | None = typer.Option(
-        None, "--token", envvar="CONTINUITY_AUDIT_API_TOKEN", show_default=False
-    ),
     archive: Path = typer.Option(
         Path("audit-checkpoints.sqlite3"), "--archive", envvar="CONTINUITY_AUDIT_ARCHIVE"
     ),
 ) -> None:
     """Fetch one verified API checkpoint into a separate append-only archive."""
+    token = os.environ.get("CONTINUITY_AUDIT_API_TOKEN")
     if not api_url or not token:
-        raise typer.BadParameter(
-            "set CONTINUITY_AUDIT_API_URL and CONTINUITY_AUDIT_API_TOKEN"
-        )
+        raise typer.BadParameter("set CONTINUITY_AUDIT_API_URL and CONTINUITY_AUDIT_API_TOKEN")
     try:
         checkpoint = fetch_checkpoint(api_url, token)
         archived = archive_checkpoint(archive, checkpoint)

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from unittest.mock import patch
@@ -7,7 +8,9 @@ from typer.testing import CliRunner
 
 from continuity.anchoring import (
     CheckpointError,
+    _entry_hash,
     archive_checkpoint,
+    canonical_json,
     fetch_checkpoint,
     verify_checkpoint_archive,
 )
@@ -93,6 +96,36 @@ def test_archive_verifier_detects_checkpoint_tampering(tmp_path) -> None:
     assert verify_checkpoint_archive(archive) is False
 
 
+def test_archive_verifier_rejects_regression_even_when_hash_chain_is_rebuilt(tmp_path) -> None:
+    archive = tmp_path / "checkpoints.sqlite3"
+    assert archive_checkpoint(
+        archive, _checkpoint(lifecycle_sequence=2, lifecycle_hash="a" * 64)
+    )
+    assert archive_checkpoint(
+        archive, _checkpoint(lifecycle_sequence=3, lifecycle_hash="b" * 64)
+    )
+    with sqlite3.connect(archive) as connection:
+        prior_hash = connection.execute(
+            "SELECT archive_hash FROM audit_checkpoints WHERE sequence=1"
+        ).fetchone()[0]
+        checkpoint_json = canonical_json(
+            _checkpoint(lifecycle_sequence=1, lifecycle_hash="c" * 64)
+        )
+        digest = hashlib.sha256(checkpoint_json.encode()).hexdigest()
+        archive_hash = _entry_hash(
+            previous_hash=prior_hash,
+            tenant_id="institution-a",
+            checkpoint_digest=digest,
+            checkpoint_json=checkpoint_json,
+        )
+        connection.execute(
+            "UPDATE audit_checkpoints SET checkpoint_digest=?,checkpoint_json=?,archive_hash=? "
+            "WHERE sequence=2",
+            (digest, checkpoint_json, archive_hash),
+        )
+    assert verify_checkpoint_archive(archive) is False
+
+
 def test_fetch_checkpoint_sends_bearer_and_validates_response() -> None:
     checkpoint = _checkpoint()
 
@@ -148,19 +181,17 @@ def test_anchor_cli_archives_once_and_reports_duplicate(tmp_path) -> None:
             "anchor-checkpoint",
             "--api-url",
             "https://api.example.test",
-            "--token",
-            "x",
             "--archive",
             str(archive),
         ]
-        first = CliRunner().invoke(
-            app, args,
-        )
-        second = CliRunner().invoke(app, args)
+        first = CliRunner().invoke(app, args, env={"CONTINUITY_AUDIT_API_TOKEN": "x"})
+        second = CliRunner().invoke(app, args, env={"CONTINUITY_AUDIT_API_TOKEN": "x"})
     assert first.exit_code == 0, first.output
     assert json.loads(first.output)["archived"] is True
     assert second.exit_code == 0, second.output
     assert json.loads(second.output)["archived"] is False
+    help_result = CliRunner().invoke(app, ["anchor-checkpoint", "--help"])
+    assert "--token" not in help_result.output
     verified = CliRunner().invoke(app, ["verify-checkpoint-archive", "--archive", str(archive)])
     assert verified.exit_code == 0
     assert json.loads(verified.output) == {"valid": True}

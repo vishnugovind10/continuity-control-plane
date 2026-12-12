@@ -109,11 +109,31 @@ def _entry_hash(
     return hashlib.sha256(canonical_json(entry).encode("utf-8")).hexdigest()
 
 
+def _validate_progress(previous: dict[str, Any], current: dict[str, Any]) -> bool:
+    changed = False
+    for name in ("lifecycle", "reconciliation"):
+        old_chain, new_chain = previous[name], current[name]
+        if new_chain["sequence"] < old_chain["sequence"]:
+            raise CheckpointError(f"{name} checkpoint sequence regressed")
+        if (
+            new_chain["sequence"] == old_chain["sequence"]
+            and new_chain["head_hash"] != old_chain["head_hash"]
+        ):
+            raise CheckpointError(f"{name} head changed without sequence advance")
+        if (
+            new_chain["sequence"] > old_chain["sequence"]
+            and new_chain["head_hash"] == old_chain["head_hash"]
+        ):
+            raise CheckpointError(f"{name} sequence advanced without head change")
+        changed |= new_chain["sequence"] > old_chain["sequence"]
+    return changed
+
+
 def verify_checkpoint_archive(path: str | Path) -> bool:
     archive = Path(path)
     if not archive.is_file():
         return False
-    uri = f"file:{archive.resolve().as_posix()}?mode=ro"
+    uri = archive.resolve().as_uri() + "?mode=ro"
     try:
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             connection.row_factory = sqlite3.Row
@@ -122,6 +142,7 @@ def verify_checkpoint_archive(path: str | Path) -> bool:
                 "FROM audit_checkpoints ORDER BY sequence"
             )
             tenant_heads: dict[str, str] = {}
+            tenant_checkpoints: dict[str, dict[str, Any]] = {}
             for row in rows:
                 tenant_id = row["tenant_id"]
                 previous_hash = tenant_heads.get(tenant_id, ZERO_HASH)
@@ -141,7 +162,13 @@ def verify_checkpoint_archive(path: str | Path) -> bool:
                     or checkpoint["tenant_id"] != tenant_id
                 ):
                     return False
+                previous_checkpoint = tenant_checkpoints.get(tenant_id)
+                if previous_checkpoint is not None and not _validate_progress(
+                    previous_checkpoint, checkpoint
+                ):
+                    return False
                 tenant_heads[tenant_id] = row["archive_hash"]
+                tenant_checkpoints[tenant_id] = checkpoint
             return True
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
         return False
@@ -176,28 +203,9 @@ def archive_checkpoint(path: str | Path, checkpoint: dict[str, Any]) -> bool:
             ).fetchone()
             if row:
                 previous = validate_checkpoint(json.loads(row["checkpoint_json"]))
-                unchanged = all(
-                    previous[name]["sequence"] == checkpoint[name]["sequence"]
-                    and previous[name]["head_hash"] == checkpoint[name]["head_hash"]
-                    for name in ("lifecycle", "reconciliation")
-                )
-                if unchanged:
+                if not _validate_progress(previous, checkpoint):
                     connection.execute("COMMIT")
                     return False
-                for name in ("lifecycle", "reconciliation"):
-                    old_chain, new_chain = previous[name], checkpoint[name]
-                    if new_chain["sequence"] < old_chain["sequence"]:
-                        raise CheckpointError(f"{name} checkpoint sequence regressed")
-                    if (
-                        new_chain["sequence"] == old_chain["sequence"]
-                        and new_chain["head_hash"] != old_chain["head_hash"]
-                    ):
-                        raise CheckpointError(f"{name} head changed without sequence advance")
-                    if (
-                        new_chain["sequence"] > old_chain["sequence"]
-                        and new_chain["head_hash"] == old_chain["head_hash"]
-                    ):
-                        raise CheckpointError(f"{name} sequence advanced without head change")
                 previous_hash = row["archive_hash"]
             else:
                 previous_hash = ZERO_HASH

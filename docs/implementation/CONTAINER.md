@@ -61,7 +61,8 @@ fail closed. The archive is hash-chained and tamper-evident, not immutable
 against its storage administrator. Apply the institution's retention controls
 and back up the archive independently. `CONTINUITY_AUDIT_API_URL` and
 `CONTINUITY_AUDIT_API_TOKEN` are required; the token is read from the
-environment and is not stored in the archive.
+environment, is not accepted as a command-line argument, and is not stored in
+the archive.
 
 Use the SQLite online-backup command to create a checked snapshot inside the
 mounted volume:
