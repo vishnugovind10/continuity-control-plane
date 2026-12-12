@@ -256,47 +256,7 @@ class LifecycleStore:
         """Write a consistent, new SQLite snapshot and verify its integrity chains."""
         if self._uri:
             raise ValueError("cannot back up an in-memory lifecycle database")
-        source_path = Path(self.path).resolve(strict=True)
-        target_path = Path(destination).resolve()
-        if source_path == target_path:
-            raise ValueError("backup destination must differ from the source database")
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(target_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.close(descriptor)
-        try:
-            with closing(self._connect()) as source, closing(
-                sqlite3.connect(target_path, isolation_level=None)
-            ) as target:
-                target.row_factory = sqlite3.Row
-                source.backup(target)
-                integrity = target.execute("PRAGMA integrity_check").fetchall()
-                if [row[0] for row in integrity] != ["ok"]:
-                    raise LifecycleIntegrityError("SQLite backup integrity check failed")
-                if not self._verify_event_hashes(target):
-                    raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
-                if not self._verify_reconciliation_hashes(target):
-                    raise LifecycleIntegrityError("reconciliation hash chain is invalid")
-                lifecycle_head = target.execute(
-                    "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
-                ).fetchone()
-                reconciliation_head = target.execute(
-                    "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
-                ).fetchone()
-            digest = hashlib.sha256()
-            with target_path.open("rb") as backup_file:
-                for chunk in iter(lambda: backup_file.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            return {
-                "backup_path": str(target_path),
-                "sha256": digest.hexdigest(),
-                "lifecycle_head_hash": lifecycle_head[0] if lifecycle_head else "0" * 64,
-                "reconciliation_head_hash": reconciliation_head[0]
-                if reconciliation_head
-                else "0" * 64,
-            }
-        except Exception:
-            target_path.unlink(missing_ok=True)
-            raise
+        return copy_state_database(self.path, destination)
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
@@ -2040,3 +2000,111 @@ class LifecycleStore:
         if self._anchor is not None:
             self._anchor.close()
             self._anchor = None
+
+
+def _inspect_state_connection(
+    connection: sqlite3.Connection,
+    *,
+    expected_lifecycle_head_hash: str | None = None,
+    expected_reconciliation_head_hash: str | None = None,
+) -> dict[str, object]:
+    integrity = [row[0] for row in connection.execute("PRAGMA integrity_check")]
+    lifecycle_valid = LifecycleStore._verify_event_hashes(connection)
+    reconciliation_valid = LifecycleStore._verify_reconciliation_hashes(connection)
+    lifecycle_row = connection.execute(
+        "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+    ).fetchone()
+    reconciliation_row = connection.execute(
+        "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+    ).fetchone()
+    lifecycle_head = lifecycle_row[0] if lifecycle_row else "0" * 64
+    reconciliation_head = reconciliation_row[0] if reconciliation_row else "0" * 64
+    valid = (
+        integrity == ["ok"]
+        and lifecycle_valid
+        and reconciliation_valid
+        and (expected_lifecycle_head_hash is None or lifecycle_head == expected_lifecycle_head_hash)
+        and (
+            expected_reconciliation_head_hash is None
+            or reconciliation_head == expected_reconciliation_head_hash
+        )
+    )
+    return {
+        "valid": valid,
+        "integrity_check": integrity,
+        "lifecycle_chain_valid": lifecycle_valid,
+        "reconciliation_chain_valid": reconciliation_valid,
+        "lifecycle_head_hash": lifecycle_head,
+        "reconciliation_head_hash": reconciliation_head,
+    }
+
+
+def inspect_state_database(
+    database: str | Path,
+    *,
+    expected_lifecycle_head_hash: str | None = None,
+    expected_reconciliation_head_hash: str | None = None,
+) -> dict[str, object]:
+    """Inspect a database read-only without applying migrations."""
+    path = Path(database).resolve(strict=True)
+    uri = f"{path.as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        return _inspect_state_connection(
+            connection,
+            expected_lifecycle_head_hash=expected_lifecycle_head_hash,
+            expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+        )
+
+
+def copy_state_database(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    expected_lifecycle_head_hash: str | None = None,
+    expected_reconciliation_head_hash: str | None = None,
+) -> dict[str, str]:
+    """Copy a database through SQLite backup, checking integrity and optional anchors."""
+    source_path = Path(source).resolve(strict=True)
+    target_path = Path(destination).resolve()
+    if source_path == target_path:
+        raise ValueError("destination must differ from the source database")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(descriptor)
+    try:
+        source_uri = f"{source_path.as_uri()}?mode=ro"
+        with closing(sqlite3.connect(source_uri, uri=True)) as source_connection, closing(
+            sqlite3.connect(target_path, isolation_level=None)
+        ) as target_connection:
+            source_connection.row_factory = sqlite3.Row
+            target_connection.row_factory = sqlite3.Row
+            source_connection.backup(target_connection)
+            integrity = _inspect_state_connection(
+                target_connection,
+                expected_lifecycle_head_hash=expected_lifecycle_head_hash,
+                expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+            )
+            if not integrity["valid"]:
+                if integrity["integrity_check"] != ["ok"]:
+                    raise LifecycleIntegrityError("SQLite integrity check failed")
+                if not integrity["lifecycle_chain_valid"]:
+                    raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
+                if not integrity["reconciliation_chain_valid"]:
+                    raise LifecycleIntegrityError("reconciliation hash chain is invalid")
+                raise LifecycleIntegrityError("database does not match the expected anchored heads")
+            lifecycle_head = str(integrity["lifecycle_head_hash"])
+            reconciliation_head = str(integrity["reconciliation_head_hash"])
+        digest = hashlib.sha256()
+        with target_path.open("rb") as copied_file:
+            for chunk in iter(lambda: copied_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return {
+            "backup_path": str(target_path),
+            "sha256": digest.hexdigest(),
+            "lifecycle_head_hash": lifecycle_head,
+            "reconciliation_head_hash": reconciliation_head,
+        }
+    except Exception:
+        target_path.unlink(missing_ok=True)
+        raise

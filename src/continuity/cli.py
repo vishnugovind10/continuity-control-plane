@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -32,7 +31,13 @@ from continuity.models import (
     StateEvent,
 )
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
-from continuity.state import LifecycleIntegrityError, LifecycleStore, tenant_database_path
+from continuity.state import (
+    LifecycleIntegrityError,
+    LifecycleStore,
+    copy_state_database,
+    inspect_state_database,
+    tenant_database_path,
+)
 
 app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine")
 
@@ -357,15 +362,40 @@ def backup_state(
         typer.echo(json.dumps({"valid": False, "reason": "DATABASE_NOT_FOUND"}))
         raise typer.Exit(1)
     try:
-        store = LifecycleStore(source)
-        try:
-            result = store.backup_to(output)
-        finally:
-            store.close()
+        result = copy_state_database(source, output)
     except (OSError, ValueError, LifecycleIntegrityError, sqlite3.Error) as error:
         typer.echo(json.dumps({"valid": False, "reason": "BACKUP_FAILED", "detail": str(error)}))
         raise typer.Exit(1) from error
     typer.echo(json.dumps({"valid": True, **result}, sort_keys=True))
+
+
+@app.command("restore-state")
+def restore_state(
+    backup: Path = typer.Option(..., "--backup"),
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+    tenant_id: str | None = typer.Option(None, "--tenant-id"),
+    expected_lifecycle_head_hash: str = typer.Option(..., "--expected-lifecycle-head-hash"),
+    expected_reconciliation_head_hash: str = typer.Option(
+        ..., "--expected-reconciliation-head-hash"
+    ),
+) -> None:
+    """Restore an anchored backup to a new SQLite database path."""
+    if not backup.is_file():
+        typer.echo(json.dumps({"valid": False, "reason": "BACKUP_NOT_FOUND"}))
+        raise typer.Exit(1)
+    target = Path(tenant_database_path(database, tenant_id)) if tenant_id else database
+    try:
+        result = copy_state_database(
+            backup,
+            target,
+            expected_lifecycle_head_hash=expected_lifecycle_head_hash,
+            expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+        )
+    except (OSError, ValueError, LifecycleIntegrityError, sqlite3.Error) as error:
+        typer.echo(json.dumps({"valid": False, "reason": "RESTORE_FAILED", "detail": str(error)}))
+        raise typer.Exit(1) from error
+    restored_path = result.pop("backup_path")
+    typer.echo(json.dumps({"valid": True, "restored_to": restored_path, **result}, sort_keys=True))
 
 
 @app.command("verify-state")
@@ -394,47 +424,16 @@ def verify_state(
     ):
         raise typer.BadParameter("expected head hashes must be 64 lowercase hexadecimal characters")
     try:
-        database_uri = f"{source.resolve().as_uri()}?mode=ro"
-        with closing(sqlite3.connect(database_uri, uri=True)) as connection:
-            connection.row_factory = sqlite3.Row
-            integrity = [row[0] for row in connection.execute("PRAGMA integrity_check")]
-            lifecycle_valid = LifecycleStore._verify_event_hashes(connection)
-            reconciliation_valid = LifecycleStore._verify_reconciliation_hashes(connection)
-            lifecycle_row = connection.execute(
-                "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
-            ).fetchone()
-            reconciliation_row = connection.execute(
-                "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
-            ).fetchone()
-    except sqlite3.Error as error:
+        report = inspect_state_database(
+            source,
+            expected_lifecycle_head_hash=expected_lifecycle_head_hash,
+            expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+        )
+    except (OSError, ValueError, sqlite3.Error) as error:
         typer.echo(json.dumps({"valid": False, "reason": "DATABASE_READ_FAILED"}))
         raise typer.Exit(1) from error
-    lifecycle_head = lifecycle_row[0] if lifecycle_row else "0" * 64
-    reconciliation_head = reconciliation_row[0] if reconciliation_row else "0" * 64
-    valid = (
-        integrity == ["ok"]
-        and lifecycle_valid
-        and reconciliation_valid
-        and (expected_lifecycle_head_hash is None or lifecycle_head == expected_lifecycle_head_hash)
-        and (
-            expected_reconciliation_head_hash is None
-            or reconciliation_head == expected_reconciliation_head_hash
-        )
-    )
-    typer.echo(
-        json.dumps(
-            {
-                "valid": valid,
-                "integrity_check": integrity,
-                "lifecycle_chain_valid": lifecycle_valid,
-                "reconciliation_chain_valid": reconciliation_valid,
-                "lifecycle_head_hash": lifecycle_head,
-                "reconciliation_head_hash": reconciliation_head,
-            },
-            sort_keys=True,
-        )
-    )
-    if not valid:
+    typer.echo(json.dumps(report, sort_keys=True))
+    if not report["valid"]:
         raise typer.Exit(1)
 
 

@@ -42,6 +42,8 @@ Implemented: `continuity backup-state` creates a consistent SQLite snapshot, ver
 
 Implemented: `continuity verify-state` checks a backup or restored SQLite file read-only, recomputes both chains, and optionally compares their heads with independently anchored hashes. It does not migrate the file or execute restore/promotion steps.
 
+Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

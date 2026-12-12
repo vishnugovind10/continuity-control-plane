@@ -1054,6 +1054,41 @@ def test_sqlite_backup_is_consistent_and_preserves_lifecycle_chain(tmp_path: Pat
     )
     assert cli_result.exit_code == 0, cli_result.output
     assert '"valid": true' in cli_result.stdout
+    restored_path = tmp_path / "restore-drill" / "restored.sqlite3"
+    restore_result = CliRunner().invoke(
+        app,
+        [
+            "restore-state",
+            "--backup",
+            str(backup_path),
+            "--database",
+            str(restored_path),
+            "--expected-lifecycle-head-hash",
+            str(report["lifecycle_head_hash"]),
+            "--expected-reconciliation-head-hash",
+            str(report["reconciliation_head_hash"]),
+        ],
+    )
+    assert restore_result.exit_code == 0, restore_result.output
+    assert restored_path.is_file()
+    assert '"valid": true' in restore_result.stdout
+    rejected_path = tmp_path / "restore-drill" / "rejected.sqlite3"
+    rejected_restore = CliRunner().invoke(
+        app,
+        [
+            "restore-state",
+            "--backup",
+            str(backup_path),
+            "--database",
+            str(rejected_path),
+            "--expected-lifecycle-head-hash",
+            "f" * 64,
+            "--expected-reconciliation-head-hash",
+            str(report["reconciliation_head_hash"]),
+        ],
+    )
+    assert rejected_restore.exit_code == 1
+    assert not rejected_path.exists()
     with pytest.raises(FileExistsError):
         store.backup_to(backup_path)
     with pytest.raises(ValueError, match="must differ"):

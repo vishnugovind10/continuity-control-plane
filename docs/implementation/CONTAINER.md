@@ -47,8 +47,14 @@ docker compose exec api continuity backup-state --database /data/continuity-api.
 For a non-default tenant, add `--tenant-id <provisioned-tenant-id>`; repeat for
 each tenant database. Copy verified backups and reported chain heads to the
 institution's independently managed backup and anchoring systems. Restores
-must be rehearsed by the institution. Before promotion, verify a snapshot
-read-only with `continuity verify-state --database <backup-path> --expected-lifecycle-head-hash <anchored-hash> --expected-reconciliation-head-hash <anchored-hash>`.
+can be rehearsed into a new file without replacing the active database:
+
+```powershell
+docker compose exec api continuity restore-state --backup /data/backups/continuity-api-2026-12-12.sqlite3 --database /data/restore-drill/restored.sqlite3 --expected-lifecycle-head-hash <anchored-hash> --expected-reconciliation-head-hash <anchored-hash>
+```
+
+Restore checks both external anchors and refuses to overwrite an existing
+database. Promotion or recovery cutover remains an operator-controlled action.
 
 ## Container controls
 
