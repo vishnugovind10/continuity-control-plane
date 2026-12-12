@@ -92,6 +92,28 @@ def test_unconfigured_api_fails_closed(tmp_path, monkeypatch) -> None:
         assert response.status_code == 503
 
 
+def test_api_rejects_oversized_bodies_before_authentication(tmp_path) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    app = create_app(
+        credentials={"local-operator": ApiCredential(FULL_TOKEN, FULL_SCOPES)},
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        database_path=tmp_path / "bounded-api.sqlite3",
+        clock=lambda: NOW,
+        max_request_bytes=64,
+    )
+    with TestClient(app) as client:
+        oversized = client.post("/v1/evaluate", content=b"x" * 65)
+        health = client.get("/health")
+    assert oversized.status_code == 413
+    assert oversized.json()["detail"] == "request body exceeds configured size limit"
+    assert health.status_code == 200
+
+
+def test_api_request_body_limit_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="max_request_bytes"):
+        create_app(max_request_bytes=0)
+
+
 def test_api_rejects_ambiguous_or_empty_credentials(tmp_path) -> None:
     key = bytes.fromhex("5c" * 32)
     with pytest.raises(ValueError, match="unique"):

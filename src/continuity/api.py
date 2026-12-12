@@ -60,6 +60,80 @@ from continuity.models import (
 from continuity.scenarios import SCENARIOS, run_scenario
 from continuity.state import LifecycleConflict, LifecycleStore
 
+
+class RequestBodyLimitMiddleware:
+    """Bound request bodies before the framework parses them."""
+
+    def __init__(self, app, max_request_bytes: int) -> None:
+        self.app = app
+        self.max_request_bytes = max_request_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        raw_length = next(
+            (
+                value
+                for name, value in scope.get("headers", ())
+                if name.lower() == b"content-length"
+            ),
+            None,
+        )
+        if raw_length is not None:
+            try:
+                declared_length = int(raw_length)
+            except ValueError:
+                await self._reject(send, 400, "invalid content length")
+                return
+            if declared_length < 0:
+                await self._reject(send, 400, "invalid content length")
+                return
+            if declared_length > self.max_request_bytes:
+                await self._reject(send, 413, "request body exceeds configured size limit")
+                return
+
+        body = bytearray()
+        more_body = True
+        while more_body:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self.max_request_bytes:
+                await self._reject(send, 413, "request body exceeds configured size limit")
+                return
+            body.extend(chunk)
+            more_body = message.get("more_body", False)
+
+        delivered = False
+
+        async def replay_body():
+            nonlocal delivered
+            if delivered:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            delivered = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        await self.app(scope, replay_body, send)
+
+    @staticmethod
+    async def _reject(send, code: int, message: str) -> None:
+        payload = json.dumps({"detail": message}, separators=(",", ":")).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": code,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(payload)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
+
+
 API_SCOPES = frozenset(
     {
         "evaluate",
@@ -428,8 +502,11 @@ def create_app(
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     execution_adapter: ExecutionAdapter | None = None,
+    max_request_bytes: int = 1_048_576,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
+    if max_request_bytes < 1:
+        raise ValueError("max_request_bytes must be positive")
     if (credentials is None) != (trusted_public_key is None):
         raise ValueError("credentials and trusted_public_key must be provided together")
 
@@ -443,9 +520,12 @@ def create_app(
     api = FastAPI(
         title="Continuity Control Plane API",
         version="0.1.0",
-        description="Authenticated local reference API. Execution uses fixtures only.",
+        description=(
+            "Authenticated reference API with injectable execution and operational providers."
+        ),
         lifespan=lifespan,
     )
+    api.add_middleware(RequestBodyLimitMiddleware, max_request_bytes=max_request_bytes)
     api.state.api_service = (
         _create_service(
             credentials,

@@ -215,6 +215,11 @@ managed secrets, transport security, request limits, verified audit identity,
 hardened tenant isolation and approved operational controls. No CORS origins
 are enabled by this app.
 
+The API rejects request bodies larger than 1 MiB by default before JSON parsing.
+Embedding hosts can set `max_request_bytes` in `create_app` to a positive byte
+limit appropriate for their deployment. This bounds an individual request body;
+it does not provide connection, concurrency, rate, or aggregate memory limits.
+
 
 ## Accountable inventory ownership
 
