@@ -1064,6 +1064,22 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         evaluated = client.post("/v1/intents/evaluate", json=request, headers=headers)
         assert evaluated.status_code == 200
         assert evaluated.json()["outcome"] == "GO"
+        changed_request = {
+            **request,
+            "intent": intent.model_copy(update={"beneficiary": "replacement-beneficiary"})
+            .model_dump(mode="json"),
+        }
+        changed_evaluation = client.post(
+            "/v1/intents/evaluate", json=changed_request, headers=headers
+        )
+        assert changed_evaluation.status_code == 409
+        assert changed_evaluation.json()["detail"] == "INTENT_ID_REUSED_WITH_DIFFERENT_CONTENT"
+        changed_execution = client.post(
+            "/v1/intents/execute",
+            json={**changed_request, "idempotency_key": "api-flow-changed-key"},
+            headers=headers,
+        )
+        assert changed_execution.status_code == 409
         inspected_decision = client.get(f"/v1/decisions/{intent.intent_id}", headers=headers)
         assert inspected_decision.json()["decision_id"] == evaluated.json()["decision_id"]
 

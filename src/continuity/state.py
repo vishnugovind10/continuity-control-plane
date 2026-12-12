@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
+from continuity.engine import intent_digest
 from continuity.lifecycle import validate_crypto_migration_transition, validate_transition
 from continuity.models import (
     CryptoInventoryRecord,
@@ -326,6 +327,12 @@ class LifecycleStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS decision_snapshots ("
                 "intent_id TEXT PRIMARY KEY, decision_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS api_intent_bindings ("
+                "intent_id TEXT PRIMARY KEY, intent_digest TEXT NOT NULL, "
+                "intent_json TEXT NOT NULL, "
+                "bound_by TEXT NOT NULL, bound_at TEXT NOT NULL)"
             )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS observations ("
@@ -1805,6 +1812,34 @@ class LifecycleStore:
                 )
             connection.execute("COMMIT")
             return existing_record is None
+
+    @_serialized
+    def bind_api_intent(self, intent: Intent, *, bound_by: str, bound_at: datetime) -> bool:
+        """Bind an API intent ID to its first content; exact retries are idempotent."""
+        if not bound_by.strip():
+            raise ValueError("bound_by must be non-empty")
+        if bound_at.tzinfo is None or bound_at.utcoffset() is None:
+            raise ValueError("bound_at must be timezone-aware")
+        encoded = intent.model_dump_json()
+        digest = intent_digest(intent)
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT intent_digest FROM api_intent_bindings WHERE intent_id=?",
+                (intent.intent_id,),
+            ).fetchone()
+            if row:
+                connection.execute("COMMIT")
+                if row["intent_digest"] != digest:
+                    raise LifecycleConflict("INTENT_ID_REUSED_WITH_DIFFERENT_CONTENT")
+                return False
+            connection.execute(
+                "INSERT INTO api_intent_bindings"
+                "(intent_id,intent_digest,intent_json,bound_by,bound_at) VALUES(?,?,?,?,?)",
+                (intent.intent_id, digest, encoded, bound_by, bound_at.isoformat()),
+            )
+            connection.execute("COMMIT")
+            return True
 
     @_serialized
     def save_decision(self, decision: Decision) -> None:

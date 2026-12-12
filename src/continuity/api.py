@@ -490,6 +490,11 @@ class ApiService:
         )
 
     def evaluate(self, request: IntentRequest) -> Decision:
+        self.store.bind_api_intent(
+            request.intent,
+            bound_by=self.actor_id or "unknown",
+            bound_at=self.clock(),
+        )
         decision = self.gateway(request).evaluate_request(request.intent)
         self.store.save_decision(decision)
         return decision
@@ -1055,7 +1060,10 @@ def create_app(
         payload: IntentRequest,
         service: ApiService = Depends(require_scope("evaluate")),
     ) -> Decision:
-        return service.evaluate(payload)
+        try:
+            return service.evaluate(payload)
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
     @api.post("/v1/intents/execute")
     def execute_intent(
@@ -1063,6 +1071,11 @@ def create_app(
         service: ApiService = Depends(require_scope("execute")),
     ) -> dict[str, object]:
         try:
+            service.store.bind_api_intent(
+                payload.intent,
+                bound_by=service.actor_id or "unknown",
+                bound_at=service.clock(),
+            )
             result = service.gateway(payload).execute(payload.intent, payload.idempotency_key)
         except LifecycleConflict as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error

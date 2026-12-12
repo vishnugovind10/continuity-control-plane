@@ -156,6 +156,13 @@ selects a separate SQLite database for each tenant before routing any request;
 clients cannot choose or override the tenant in a request. OpenAPI documentation
 is available at `/docs` and `/openapi.json`.
 
+Before evaluation or execution, the API binds each `intent_id` to the first
+canonical intent payload received. Retrying the same payload is allowed; reuse
+of that ID with changed content returns `409 INTENT_ID_REUSED_WITH_DIFFERENT_CONTENT`.
+Use a new ID for a genuinely different operation. This binding is stored in the
+tenant SQLite database and protects API retries from silently replacing the
+decision associated with an ID.
+
 `POST /v1/intents/evaluate` stores the latest decision for the intent.
 `POST /v1/intents/execute` records lifecycle and receipt data in the configured
 SQLite store. The environment-based factory uses the built-in fixture adapter;
