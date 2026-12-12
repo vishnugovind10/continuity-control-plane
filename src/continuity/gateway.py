@@ -10,7 +10,6 @@ from typing import Protocol
 
 from continuity.engine import (
     FixtureAdapter,
-    ReservationLedger,
     evaluate,
     intent_digest,
     verify_mandate_signature,
@@ -64,18 +63,18 @@ class ExecutionGateway:
         *,
         snapshots: Callable[[], OperationalSnapshot],
         clock: Callable[[], datetime],
-        reservations: ReservationLedger,
         lifecycle: LifecycleStore,
         adapter: ExecutionAdapter | None = None,
     ) -> None:
         self.snapshots = snapshots
         self.clock = clock
-        self.reservations = reservations
         self.lifecycle = lifecycle
         self.adapter = adapter or FixtureAdapter()
 
-    def _event(self, intent: Intent, previous: str, next_state: str, source: str) -> int:
-        event = StateEvent(
+    def _event_record(
+        self, intent: Intent, previous: str, next_state: str, source: str
+    ) -> StateEvent:
+        return StateEvent(
             event_id=f"{intent.intent_id}:{next_state}",
             intent_id=intent.intent_id,
             correlation_id=intent.correlation_id,
@@ -84,6 +83,9 @@ class ExecutionGateway:
             occurred_at=self.clock(),
             source=source,
         )
+
+    def _event(self, intent: Intent, previous: str, next_state: str, source: str) -> int:
+        event = self._event_record(intent, previous, next_state, source)
         return self.lifecycle.append(event)
 
     def _decision(self, intent: Intent, snapshot: OperationalSnapshot) -> Decision:
@@ -126,63 +128,75 @@ class ExecutionGateway:
             decision=record.decision, state=record.state.value, receipt=record.receipt
         )
 
-    def _restore(self, record: ExecutionRecord) -> GatewayResult:
-        """Complete a persisted result's state events after an interrupted process."""
+    def _completion_events(
+        self, record: ExecutionRecord
+    ) -> tuple[tuple[StateEvent, ...], bool]:
         history = self.lifecycle.events(record.intent_id)
         current = history[-1].next_state if history else "CREATED"
+        intent = Intent.model_construct(
+            intent_id=record.intent_id,
+            correlation_id=history[0].correlation_id if history else None,
+        )
+        events: list[StateEvent] = []
+        release_reservation = False
         if record.state == ExecutionRecordState.REJECTED and current in {
             "VALIDATED",
             "AUTHORIZED",
             "RESERVED",
         }:
-            self._event(
-                Intent.model_construct(
-                    intent_id=record.intent_id,
-                    correlation_id=history[0].correlation_id,
-                ),
-                current,
-                "REJECTED",
-                "execution-gateway:authorization-denied",
+            events.append(
+                self._event_record(
+                    intent,
+                    current,
+                    "REJECTED",
+                    "execution-gateway:authorization-denied",
+                )
             )
-        if record.state == ExecutionRecordState.REJECTED and any(
-            event.next_state == "RESERVED" for event in history
-        ):
-            self.reservations.release(record.idempotency_key, record.intent_id)
+        if record.state == ExecutionRecordState.REJECTED:
+            release_reservation = any(event.next_state == "RESERVED" for event in history)
         elif record.state == ExecutionRecordState.CONFIRMED:
-            intent = self._intent_for_events(record.intent_id)
             if current == "SUBMITTED":
-                self._event(intent, "SUBMITTED", "EXECUTED", "execution-gateway:adapter-receipt")
+                events.append(
+                    self._event_record(
+                        intent, "SUBMITTED", "EXECUTED", "execution-gateway:adapter-receipt"
+                    )
+                )
                 current = "EXECUTED"
             if current == "EXECUTED":
-                self._event(intent, "EXECUTED", "CONFIRMED", "execution-gateway:adapter-receipt")
+                events.append(
+                    self._event_record(
+                        intent, "EXECUTED", "CONFIRMED", "execution-gateway:adapter-receipt"
+                    )
+                )
         elif record.state == ExecutionRecordState.FAILED:
             if current == "SUBMITTED":
-                self._event(
-                    self._intent_for_events(record.intent_id),
-                    "SUBMITTED",
-                    "FAILED",
-                    "execution-gateway:adapter-failure",
+                events.append(
+                    self._event_record(
+                        intent, "SUBMITTED", "FAILED", "execution-gateway:adapter-failure"
+                    )
                 )
-            self.reservations.release(record.idempotency_key, record.intent_id)
+            release_reservation = True
         elif record.state == ExecutionRecordState.EXECUTION_UNKNOWN and current == "SUBMITTED":
-            self._event(
-                self._intent_for_events(record.intent_id),
-                "SUBMITTED",
-                "EXECUTION_UNKNOWN",
-                "execution-gateway:adapter-outcome-unknown",
+            events.append(
+                self._event_record(
+                    intent,
+                    "SUBMITTED",
+                    "EXECUTION_UNKNOWN",
+                    "execution-gateway:adapter-outcome-unknown",
+                )
             )
+        return tuple(events), release_reservation
+
+    def _restore(self, record: ExecutionRecord) -> GatewayResult:
+        """Atomically persist/recover the result, lifecycle transitions, and release."""
+        events, release = self._completion_events(record)
+        self.lifecycle.save_execution_record(
+            record, completion_events=events, release_reservation=release
+        )
         return GatewayResult(
             decision=record.decision,
             state=record.state.value,
             receipt=record.receipt,
-        )
-
-    def _intent_for_events(self, intent_id: str) -> Intent:
-        """Find the immutable correlation binding retained by the lifecycle log."""
-        history = self.lifecycle.events(intent_id)
-        return Intent.model_construct(
-            intent_id=intent_id,
-            correlation_id=history[0].correlation_id,
         )
 
     def _save_result(
@@ -243,7 +257,12 @@ class ExecutionGateway:
             return self._reject(intent, idempotency_key, decision)
 
         self._event(intent, "VALIDATED", "AUTHORIZED", "execution-gateway:mandate-check")
-        if not self.reservations.reserve(idempotency_key, intent, snapshot.available_balance):
+        reserved_event = self._event_record(
+            intent, "AUTHORIZED", "RESERVED", "execution-gateway:reservation"
+        )
+        if not self.lifecycle.reserve_and_append(
+            idempotency_key, intent, snapshot.available_balance, reserved_event
+        ):
             denied = decision.model_copy(
                 update={
                     "outcome": DecisionKind.NO_GO,
@@ -252,8 +271,6 @@ class ExecutionGateway:
                 }
             )
             return self._reject(intent, idempotency_key, denied)
-        self._event(intent, "AUTHORIZED", "RESERVED", "execution-gateway:reservation")
-
         latest = self.snapshots()
         decision = self._decision(intent, latest)
         if decision.outcome != DecisionKind.GO:

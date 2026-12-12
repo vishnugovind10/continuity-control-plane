@@ -392,6 +392,75 @@ def test_lifecycle_store_serializes_competing_transitions(tmp_path: Path) -> Non
     assert len(store.events("intent-1")) == 2
 
 
+def test_lifecycle_store_reservation_and_state_transition_are_atomic() -> None:
+    intent, _ = _base("atomic-reservation")
+    store = LifecycleStore()
+    invalid = StateEvent(
+        event_id="intent-atomic-reservation:RESERVED",
+        intent_id=intent.intent_id,
+        correlation_id=intent.correlation_id,
+        previous_state="CREATED",
+        next_state="RESERVED",
+        occurred_at=NOW,
+        source="test-gateway",
+    )
+    try:
+        store.reserve_and_append("atomic-key", intent, Decimal("100"), invalid)
+    except LifecycleConflict:
+        pass
+    else:
+        raise AssertionError("invalid reservation transition was accepted")
+    assert not store.reservation_exists(intent.intent_id)
+    assert store.events(intent.intent_id) == ()
+
+
+def test_lifecycle_store_serializes_competing_execution_reservations(tmp_path: Path) -> None:
+    store = LifecycleStore(tmp_path / "execution-store.sqlite3")
+    intents = (_base("store-reserve-a")[0], _base("store-reserve-b")[0])
+    for intent in intents:
+        store.append(
+            StateEvent(
+                event_id=f"{intent.intent_id}:VALIDATED",
+                intent_id=intent.intent_id,
+                correlation_id=intent.correlation_id,
+                previous_state="CREATED",
+                next_state="VALIDATED",
+                occurred_at=NOW,
+                source="test-engine",
+            )
+        )
+        store.append(
+            StateEvent(
+                event_id=f"{intent.intent_id}:AUTHORIZED",
+                intent_id=intent.intent_id,
+                correlation_id=intent.correlation_id,
+                previous_state="VALIDATED",
+                next_state="AUTHORIZED",
+                occurred_at=NOW,
+                source="test-engine",
+            )
+        )
+
+    def reserve(intent: Intent) -> bool:
+        event = StateEvent(
+            event_id=f"{intent.intent_id}:RESERVED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="AUTHORIZED",
+            next_state="RESERVED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+        return store.reserve_and_append(
+            f"key-{intent.intent_id}", intent, Decimal("100"), event
+        )
+
+    first, second = (item.model_copy(update={"amount": Decimal("60")}) for item in intents)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(reserve, (first, second)))
+    assert sorted(results) == [False, True]
+
+
 def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
     intent, mandate = _base("gateway")
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5d" * 32))
@@ -414,12 +483,10 @@ def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
             ),
         )
     )
-    reservations = ReservationLedger()
     lifecycle = LifecycleStore()
     gateway = ExecutionGateway(
         snapshots=lambda: next(snapshots),
         clock=lambda: NOW,
-        reservations=reservations,
         lifecycle=lifecycle,
     )
 
@@ -434,9 +501,7 @@ def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
         "RESERVED",
         "REJECTED",
     ]
-    assert reservations.reserve(
-        "released-check", intent.model_copy(update={"intent_id": "another-intent"}), Decimal("25")
-    )
+    assert not lifecycle.reservation_exists(intent.intent_id)
 
 
 def test_execution_gateway_records_confirmation_and_prevents_replay(tmp_path: Path) -> None:
@@ -450,30 +515,26 @@ def test_execution_gateway_records_confirmation_and_prevents_replay(tmp_path: Pa
         observation_fresh=True,
     )
     lifecycle_path = tmp_path / "lifecycle.sqlite3"
-    reservation_path = tmp_path / "reservations.sqlite3"
     lifecycle = LifecycleStore(lifecycle_path)
-    reservations = ReservationLedger(reservation_path)
     gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=reservations,
         lifecycle=lifecycle,
     )
 
     first = gateway.execute(intent, "gateway-confirmed-key")
     lifecycle.close()
-    reservations.close()
     recovered_store = LifecycleStore(lifecycle_path)
     replay = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(reservation_path),
         lifecycle=recovered_store,
     ).execute(intent, "gateway-confirmed-key")
 
     assert first.state == "CONFIRMED"
     assert first.receipt is not None and first.receipt.status == "CONFIRMED"
     assert replay == first
+    assert recovered_store.reservation_exists(intent.intent_id)
     assert [event.next_state for event in recovered_store.events(intent.intent_id)] == [
         "VALIDATED",
         "AUTHORIZED",
@@ -503,20 +564,22 @@ def test_execution_gateway_recovers_state_after_result_commit(tmp_path: Path) ->
             return fixture_execute(intent, idempotency_key)
 
     lifecycle_path = tmp_path / "recovery-lifecycle.sqlite3"
-    reservation_path = tmp_path / "recovery-reservations.sqlite3"
     first_adapter = CountingAdapter()
+    first_store = LifecycleStore(lifecycle_path)
     first_gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(reservation_path),
-        lifecycle=LifecycleStore(lifecycle_path),
+        lifecycle=first_store,
         adapter=first_adapter,
     )
 
-    def interrupt_after_result(record: ExecutionRecord):
+    save_execution_record = first_store.save_execution_record
+
+    def interrupt_after_result(record: ExecutionRecord, **kwargs):
+        save_execution_record(record, **kwargs)
         raise RuntimeError("simulated process stop after result commit")
 
-    first_gateway._restore = interrupt_after_result
+    first_store.save_execution_record = interrupt_after_result
     try:
         first_gateway.execute(intent, "gateway-recover-key")
     except RuntimeError as error:
@@ -530,7 +593,6 @@ def test_execution_gateway_recovers_state_after_result_commit(tmp_path: Path) ->
     recovered = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(reservation_path),
         lifecycle=recovered_store,
         adapter=second_adapter,
     ).execute(intent, "gateway-recover-key")
@@ -568,7 +630,6 @@ def test_execution_gateway_keeps_timeout_unknown_and_never_retries() -> None:
     gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(),
         lifecycle=lifecycle,
         adapter=adapter,
     )
@@ -584,6 +645,7 @@ def test_execution_gateway_keeps_timeout_unknown_and_never_retries() -> None:
         "SUBMITTED",
         "EXECUTION_UNKNOWN",
     ]
+    assert lifecycle.reservation_exists(intent.intent_id)
 
 
 def test_execution_gateway_atomically_claims_concurrent_submissions() -> None:
@@ -608,7 +670,6 @@ def test_execution_gateway_atomically_claims_concurrent_submissions() -> None:
     gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(),
         lifecycle=LifecycleStore(),
         adapter=adapter,
     )
@@ -648,7 +709,6 @@ def test_execution_gateway_abstains_on_receipt_bound_to_another_intent() -> None
     gateway = ExecutionGateway(
         snapshots=lambda: snapshot,
         clock=lambda: NOW,
-        reservations=ReservationLedger(),
         lifecycle=LifecycleStore(),
         adapter=MisboundAdapter(),
     )

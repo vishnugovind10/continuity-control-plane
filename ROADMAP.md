@@ -6,7 +6,7 @@ Implemented: canonical core contracts; deterministic rule evaluation; local atom
 
 ## Next
 
-1. Model reservation expiry/release with atomic lifecycle coordination and restart recovery.
+1. Add reservation expiry and settlement release, then test recovery from stale in-progress claims.
 2. Add exact-byte mandate approval verification and explicit delegation-chain intersection semantics.
 3. Define freshness thresholds, multi-source conflict handling and clock-skew policy.
 4. Add adapter conformance fixtures for partial completion and provider idempotency.

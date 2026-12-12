@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
 from continuity.lifecycle import validate_transition
-from continuity.models import ExecutionRecord, StateEvent
+from continuity.models import ExecutionRecord, Intent, StateEvent
 
 
 class LifecycleConflict(ValueError):
@@ -67,6 +68,116 @@ class LifecycleStore:
                 "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
                 "record_json TEXT NOT NULL)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS reservations ("
+                "key TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE, amount TEXT NOT NULL, "
+                "intent_json TEXT NOT NULL)"
+            )
+
+    def _append_in_transaction(self, connection: sqlite3.Connection, event: StateEvent) -> int:
+        if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
+            raise ValueError("event_id, intent_id, and source are required")
+        encoded = event.model_dump_json()
+        existing = connection.execute(
+            "SELECT sequence, event_json FROM lifecycle_events WHERE event_id=?",
+            (event.event_id,),
+        ).fetchone()
+        if existing:
+            if existing["event_json"] != encoded:
+                raise LifecycleConflict("EVENT_ID_CONFLICT")
+            return int(existing["sequence"])
+
+        latest = connection.execute(
+            "SELECT sequence, event_json FROM lifecycle_events "
+            "WHERE intent_id=? ORDER BY sequence DESC LIMIT 1",
+            (event.intent_id,),
+        ).fetchone()
+        if latest:
+            prior = StateEvent.model_validate_json(latest["event_json"])
+            if event.previous_state != prior.next_state:
+                raise LifecycleConflict("LIFECYCLE_STATE_CONFLICT")
+            if event.correlation_id != prior.correlation_id:
+                raise LifecycleConflict("CORRELATION_ID_CONFLICT")
+        elif event.previous_state != "CREATED":
+            raise LifecycleConflict("LIFECYCLE_MUST_START_AT_CREATED")
+
+        try:
+            validate_transition(event.previous_state, event.next_state)
+        except ValueError as error:
+            raise LifecycleConflict(str(error)) from error
+        cursor = connection.execute(
+            "INSERT INTO lifecycle_events(event_id, intent_id, event_json) VALUES(?,?,?)",
+            (event.event_id, event.intent_id, encoded),
+        )
+        return int(cursor.lastrowid)
+
+    @_serialized
+    def reserve_and_append(
+        self,
+        idempotency_key: str,
+        intent: Intent,
+        available: Decimal,
+        event: StateEvent,
+    ) -> bool:
+        """Reserve local capacity and append its lifecycle transition atomically."""
+        if not idempotency_key.strip():
+            raise ValueError("idempotency key is required")
+        if event.intent_id != intent.intent_id or event.next_state != "RESERVED":
+            raise ValueError("reservation event must target this intent's RESERVED state")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT key, intent_id, amount, intent_json FROM reservations "
+                "WHERE key=? OR intent_id=?",
+                (idempotency_key, intent.intent_id),
+            ).fetchone()
+            intent_json = intent.model_dump_json()
+            if existing:
+                if (
+                    existing["key"],
+                    existing["intent_id"],
+                    existing["amount"],
+                    existing["intent_json"],
+                ) != (idempotency_key, intent.intent_id, str(intent.amount), intent_json):
+                    connection.execute("ROLLBACK")
+                    return False
+            else:
+                reserved = sum(
+                    (
+                        Decimal(row[0])
+                        for row in connection.execute("SELECT amount FROM reservations")
+                    ),
+                    Decimal("0"),
+                )
+                if reserved + intent.amount > available:
+                    connection.execute("ROLLBACK")
+                    return False
+                connection.execute(
+                    "INSERT INTO reservations(key,intent_id,amount,intent_json) VALUES(?,?,?,?)",
+                    (idempotency_key, intent.intent_id, str(intent.amount), intent_json),
+                )
+            self._append_in_transaction(connection, event)
+            connection.execute("COMMIT")
+            return True
+
+    @_serialized
+    def release_reservation(self, idempotency_key: str, intent_id: str) -> bool:
+        """Release a local reservation owned by the given intent."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "DELETE FROM reservations WHERE key=? AND intent_id=?", (idempotency_key, intent_id)
+            )
+            connection.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    @_serialized
+    def reservation_exists(self, intent_id: str) -> bool:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT 1 FROM reservations WHERE intent_id=?", (intent_id,)
+            ).fetchone()
+        return row is not None
 
     @_serialized
     def claim_execution(self, intent_id: str, idempotency_key: str, intent_sha256: str) -> bool:
@@ -98,8 +209,14 @@ class LifecycleStore:
             raise LifecycleConflict("EXECUTION_CLAIM_CONFLICT")
 
     @_serialized
-    def save_execution_record(self, record: ExecutionRecord) -> bool:
-        """Save an immutable operation outcome; return false for an exact replay."""
+    def save_execution_record(
+        self,
+        record: ExecutionRecord,
+        *,
+        completion_events: tuple[StateEvent, ...] = (),
+        release_reservation: bool = False,
+    ) -> bool:
+        """Commit an immutable outcome, terminal events, and reservation release together."""
         encoded = record.model_dump_json()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -110,22 +227,31 @@ class LifecycleStore:
             if not claim or claim["idempotency_key"] != record.idempotency_key:
                 connection.execute("ROLLBACK")
                 raise LifecycleConflict("EXECUTION_CLAIM_MISSING")
-            existing = connection.execute(
+            existing_record = connection.execute(
                 "SELECT record_json FROM execution_records WHERE intent_id=? OR idempotency_key=?",
                 (record.intent_id, record.idempotency_key),
             ).fetchone()
-            if existing:
+            if existing_record and existing_record["record_json"] != encoded:
                 connection.execute("ROLLBACK")
-                if existing["record_json"] != encoded:
-                    raise LifecycleConflict("EXECUTION_RECORD_CONFLICT")
-                return False
-            connection.execute(
-                "INSERT INTO execution_records(intent_id,idempotency_key,record_json) "
-                "VALUES(?,?,?)",
-                (record.intent_id, record.idempotency_key, encoded),
-            )
+                raise LifecycleConflict("EXECUTION_RECORD_CONFLICT")
+            if not existing_record:
+                connection.execute(
+                    "INSERT INTO execution_records(intent_id,idempotency_key,record_json) "
+                    "VALUES(?,?,?)",
+                    (record.intent_id, record.idempotency_key, encoded),
+                )
+            for event in completion_events:
+                if event.intent_id != record.intent_id:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("EXECUTION_EVENT_INTENT_MISMATCH")
+                self._append_in_transaction(connection, event)
+            if release_reservation:
+                connection.execute(
+                    "DELETE FROM reservations WHERE key=? AND intent_id=?",
+                    (record.idempotency_key, record.intent_id),
+                )
             connection.execute("COMMIT")
-            return True
+            return existing_record is None
 
     @_serialized
     def execution_record(self, intent_id: str) -> ExecutionRecord | None:
@@ -139,50 +265,15 @@ class LifecycleStore:
     @_serialized
     def append(self, event: StateEvent) -> int:
         """Append the next valid event, or return its sequence on exact replay."""
-        if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
-            raise ValueError("event_id, intent_id, and source are required")
-        encoded = event.model_dump_json()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            existing = connection.execute(
-                "SELECT sequence, event_json FROM lifecycle_events WHERE event_id=?",
-                (event.event_id,),
-            ).fetchone()
-            if existing:
-                connection.execute("ROLLBACK")
-                if existing["event_json"] != encoded:
-                    raise LifecycleConflict("EVENT_ID_CONFLICT")
-                return int(existing["sequence"])
-
-            latest = connection.execute(
-                "SELECT sequence, event_json FROM lifecycle_events "
-                "WHERE intent_id=? ORDER BY sequence DESC LIMIT 1",
-                (event.intent_id,),
-            ).fetchone()
-            if latest:
-                prior = StateEvent.model_validate_json(latest["event_json"])
-                if event.previous_state != prior.next_state:
-                    connection.execute("ROLLBACK")
-                    raise LifecycleConflict("LIFECYCLE_STATE_CONFLICT")
-                if event.correlation_id != prior.correlation_id:
-                    connection.execute("ROLLBACK")
-                    raise LifecycleConflict("CORRELATION_ID_CONFLICT")
-            elif event.previous_state != "CREATED":
-                connection.execute("ROLLBACK")
-                raise LifecycleConflict("LIFECYCLE_MUST_START_AT_CREATED")
-
             try:
-                validate_transition(event.previous_state, event.next_state)
-            except ValueError as error:
+                sequence = self._append_in_transaction(connection, event)
+            except Exception:
                 connection.execute("ROLLBACK")
-                raise LifecycleConflict(str(error)) from error
-
-            cursor = connection.execute(
-                "INSERT INTO lifecycle_events(event_id, intent_id, event_json) VALUES(?,?,?)",
-                (event.event_id, event.intent_id, encoded),
-            )
+                raise
             connection.execute("COMMIT")
-            return int(cursor.lastrowid)
+            return sequence
 
     @_serialized
     def events(self, intent_id: str) -> tuple[StateEvent, ...]:

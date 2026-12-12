@@ -27,7 +27,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Six machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
-The reservation ledger and lifecycle log each coordinate only one local SQLite database. The lifecycle log is not tamper-proof or replicated. Use file-backed SQLite paths for restart persistence; default in-memory stores are for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
+The fixture gateway stores its claims, reservations, lifecycle events and execution records in one local SQLite database; its reservation transition and terminal result writes are atomic within that database. The lower-level standalone reservation ledger remains a separate helper. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
 
 ## Web workspace
 
