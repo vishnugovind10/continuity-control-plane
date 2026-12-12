@@ -36,7 +36,7 @@ Implemented: every API reconciliation appends its complete input snapshot, sourc
 
 Implemented: the Vercel workspace can connect to an institution-operated API for readiness checks and intent evaluation. It supports OIDC authorization code with PKCE, validates ID-token signature and claims, and keeps API access tokens in page memory. The API supports an exact-origin CORS allowlist; the browser client exposes no execution route. It does not host the API or refresh tokens.
 
-Implemented: the API has an opt-in `integrated` deployment profile. It fails readiness unless OIDC, an explicit tenant registry and OIDC client-ID allowlist, trusted operational snapshots, a source-backed ledger, and provider execution are configured. The default `reference` profile continues to support synthetic local fixtures. The integrated profile is a configuration guard, not a production certification or hardened storage boundary.
+Implemented: the API has an opt-in `integrated` deployment profile. It fails readiness unless OIDC, an explicit tenant registry and OIDC client-ID allowlist, trusted operational snapshots, a source-backed ledger, provider execution, and signed recovery evidence with tenant-scoped trust keys are configured. The default `reference` profile continues to support synthetic local fixtures. The integrated profile is a configuration guard, not a production certification or hardened storage boundary.
 
 Implemented: `continuity backup-state` creates a consistent SQLite snapshot, verifies database integrity and both evidence hash chains, and reports the backup digest and chain heads. Tenant database path resolution is shared with the API. Managed replication and externally managed backup retention remain future work.
 

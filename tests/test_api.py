@@ -561,6 +561,26 @@ def test_integrated_profile_rejects_reference_auth_and_adapters(tmp_path) -> Non
             execution_adapter=HttpJsonExecutionAdapter(
                 "https://provider.example/execute", "synthetic-token"
             ),
+            recovery_evidence_verifier=lambda *_: None,
+            deployment_profile="integrated",
+        )
+    with pytest.raises(ValueError, match="signed recovery evidence verifier"):
+        create_app(
+            credentials={},
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            database_path=tmp_path / "integrated-no-recovery.sqlite3",
+            jwt_authenticator=JwtAccessTokenAuthenticator.from_config(
+                issuer="https://identity.example.test/",
+                audience="continuity-api",
+                jwks_uri="https://identity.example.test/jwks",
+                allowed_client_ids=frozenset({"approved-operations-ui"}),
+            ),
+            allowed_tenants=frozenset({"institution-a"}),
+            operational_snapshot_provider=lambda _identity, _intent: None,
+            institutional_ledger_entry_provider=lambda _tenant, _principal, _intent_id: None,
+            execution_adapter=HttpJsonExecutionAdapter(
+                "https://provider.example/execute", "synthetic-token"
+            ),
             deployment_profile="integrated",
         )
 
@@ -583,6 +603,7 @@ def test_integrated_profile_reports_connected_dependencies(tmp_path) -> None:
         execution_adapter=HttpJsonExecutionAdapter(
             "https://provider.example/execute", "synthetic-token"
         ),
+        recovery_evidence_verifier=lambda *_: None,
         deployment_profile="integrated",
     )
     with TestClient(app) as client:
@@ -611,6 +632,9 @@ def test_integrated_environment_requires_and_loads_oidc_client_allowlist(
         "CONTINUITY_EXECUTION_ENDPOINT",
         "CONTINUITY_EXECUTION_SERVICE_TOKEN",
         "CONTINUITY_EXECUTION_TENANTS",
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN",
+        "CONTINUITY_RECOVERY_EVIDENCE_KEYS",
     ):
         monkeypatch.delenv(name, raising=False)
     mandate_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -640,6 +664,26 @@ def test_integrated_environment_requires_and_loads_oidc_client_allowlist(
             }
         ),
     )
+    recovery_keys = {
+        "institution-a": {
+            "source-a": Ed25519PrivateKey.from_private_bytes(bytes.fromhex("11" * 32))
+            .public_key()
+            .public_bytes_raw()
+            .hex(),
+            "source-b": Ed25519PrivateKey.from_private_bytes(bytes.fromhex("22" * 32))
+            .public_key()
+            .public_bytes_raw()
+            .hex(),
+        }
+    }
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_ENDPOINT",
+        "https://recovery.example/evidence",
+    )
+    monkeypatch.setenv(
+        "CONTINUITY_RECOVERY_EVIDENCE_SERVICE_TOKEN", "recovery-service-token"
+    )
+    monkeypatch.setenv("CONTINUITY_RECOVERY_EVIDENCE_KEYS", json.dumps(recovery_keys))
     app = create_app()
     with TestClient(app) as client:
         assert client.get("/ready").json()["deployment_profile"] == "integrated"

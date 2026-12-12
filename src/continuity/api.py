@@ -604,6 +604,10 @@ def _service_from_environment() -> ApiService:
                 )
             if not execution_endpoint and not execution_tenants_json:
                 raise ValueError("integrated profile requires a configured execution adapter")
+            if not recovery_endpoint or not recovery_token or not recovery_keys_json:
+                raise ValueError(
+                    "integrated profile requires a signed recovery evidence service and trust keys"
+                )
         if execution_endpoint and len(provisioned_tenants) != 1:
             raise ValueError(
                 "environment-based provider execution requires a single provisioned tenant"
@@ -850,6 +854,10 @@ def _create_service(
             )
         if isinstance(adapter, FixtureAdapter) and not tenant_adapters:
             raise ValueError("integrated profile requires a configured execution adapter")
+        if recovery_evidence_verifier is None:
+            raise ValueError(
+                "integrated profile requires a signed recovery evidence verifier"
+            )
     store = LifecycleStore(database_path)
     return ApiService(
         credentials=credentials,

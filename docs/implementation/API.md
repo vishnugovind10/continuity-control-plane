@@ -22,8 +22,9 @@ require bearer authorization.
 `CONTINUITY_DEPLOYMENT_PROFILE` defaults to `reference`. The opt-in
 `integrated` profile fails readiness unless OIDC is configured without static
 tokens, the provisioned tenant registry and allowed client-ID list are explicit,
-trusted snapshot and institutional ledger sources are configured, and execution
-is mapped through a provider adapter. This prevents a deployment from presenting
+trusted snapshot and institutional ledger sources are configured, execution
+is mapped through a provider adapter, and signed recovery evidence is enabled
+with tenant-scoped trusted source keys. This prevents a deployment from presenting
 caller-supplied facts or fixture execution as an institution-connected setup. It does not
 upgrade SQLite to a distributed database, harden the host, certify adapters,
 or make the deployment production-ready; those controls remain the
