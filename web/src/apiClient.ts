@@ -1,5 +1,6 @@
 export type ApiReadiness = {
   status: "ready";
+  deployment_profile: "reference" | "integrated";
   snapshot_provider: string;
   execution_adapter: string;
 };
@@ -69,6 +70,8 @@ export async function checkApiReadiness(
     body === null ||
     !("status" in body) ||
     body.status !== "ready" ||
+    !("deployment_profile" in body) ||
+    !(body.deployment_profile === "reference" || body.deployment_profile === "integrated") ||
     !("snapshot_provider" in body) ||
     !("execution_adapter" in body)
   ) {

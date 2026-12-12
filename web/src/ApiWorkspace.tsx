@@ -259,8 +259,8 @@ export default function ApiWorkspace() {
         </button>
         {readiness && (
           <div className="api-connected" role="status">
-            <span className="live-dot" /> API ready · snapshot{" "}
-            {readiness.snapshot_provider} · execution {readiness.execution_adapter}
+            <span className="live-dot" /> API ready · {readiness.deployment_profile} profile ·
+            {" "}snapshot {readiness.snapshot_provider} · execution {readiness.execution_adapter}
           </div>
         )}
       </form>

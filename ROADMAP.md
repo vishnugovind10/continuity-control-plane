@@ -36,6 +36,8 @@ Implemented: every API reconciliation appends its complete input snapshot, sourc
 
 Implemented: the Vercel workspace can connect to an institution-operated API for readiness checks and intent evaluation. It supports OIDC authorization code with PKCE, validates ID-token signature and claims, and keeps API access tokens in page memory. The API supports an exact-origin CORS allowlist; the browser client exposes no execution route. It does not host the API or refresh tokens.
 
+Implemented: the API has an opt-in `integrated` deployment profile. It fails readiness unless OIDC, an explicit tenant registry, trusted operational snapshots, a source-backed ledger, and provider execution are configured. The default `reference` profile continues to support synthetic local fixtures. The integrated profile is a configuration guard, not a production certification or hardened storage boundary.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

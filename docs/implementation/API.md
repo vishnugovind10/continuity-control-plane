@@ -19,12 +19,23 @@ environment settings are missing or invalid, operational requests return
 `503`. Health and readiness probes are unauthenticated; operational routes
 require bearer authorization.
 
+`CONTINUITY_DEPLOYMENT_PROFILE` defaults to `reference`. The opt-in
+`integrated` profile fails readiness unless OIDC is configured without static
+tokens, the provisioned tenant registry is explicit, trusted snapshot and
+institutional ledger sources are configured, and execution is mapped through
+a provider adapter. This prevents a deployment from presenting caller-supplied
+facts or fixture execution as an institution-connected setup. It does not
+upgrade SQLite to a distributed database, harden the host, certify adapters,
+or make the deployment production-ready; those controls remain the
+institution operator's responsibility.
+
 `GET /health` is a liveness probe and reports only that the process is serving.
 `GET /ready` resolves the configured API service and returns `503` if auth,
 trusted signing key, or local SQLite setup is unavailable. On success it reports
-whether decision inputs come from the caller or an injected provider and whether
-execution uses the fixture or an injected adapter. Readiness does not certify
-production safety or external provider health.
+the deployment profile, whether decision inputs come from the caller or an
+injected provider, and whether execution uses the fixture or an injected
+adapter. Readiness does not certify production safety or external provider
+health.
 
 ## OIDC JWT access-token authentication
 

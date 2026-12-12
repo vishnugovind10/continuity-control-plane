@@ -374,6 +374,7 @@ class ApiService:
     tenant_stores: dict[str, LifecycleStore]
     tenant_store_lock: RLock
     allowed_tenants: frozenset[str]
+    deployment_profile: str = "reference"
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None
     operational_snapshot_provider: OperationalSnapshotProvider | None = None
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None
@@ -477,6 +478,9 @@ class ApiService:
 
 
 def _service_from_environment() -> ApiService:
+    deployment_profile = os.environ.get("CONTINUITY_DEPLOYMENT_PROFILE", "reference").strip()
+    if deployment_profile not in {"reference", "integrated"}:
+        raise RuntimeError("CONTINUITY_DEPLOYMENT_PROFILE must be reference or integrated")
     raw_credentials = os.environ.get("CONTINUITY_API_TOKENS", "")
     raw_public_key = os.environ.get("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", "")
     oidc_values = (
@@ -558,6 +562,17 @@ def _service_from_environment() -> ApiService:
         provisioned_tenants = allowed_tenants or frozenset(
             credential.tenant_id for credential in credentials.values()
         )
+        if deployment_profile == "integrated":
+            if not oidc_configured or not allowed_tenants:
+                raise ValueError(
+                    "integrated profile requires OIDC and an explicit provisioned tenant registry"
+                )
+            if not snapshot_endpoint or not ledger_endpoint:
+                raise ValueError(
+                    "integrated profile requires trusted snapshot and institutional ledger sources"
+                )
+            if not execution_endpoint and not execution_tenants_json:
+                raise ValueError("integrated profile requires a configured execution adapter")
         if execution_endpoint and len(provisioned_tenants) != 1:
             raise ValueError(
                 "environment-based provider execution requires a single provisioned tenant"
@@ -677,6 +692,7 @@ def _service_from_environment() -> ApiService:
             operational_snapshot_provider=snapshot_provider,
             execution_adapter=execution_adapter,
             execution_adapters_by_tenant=execution_adapters_by_tenant,
+            deployment_profile=deployment_profile,
             institutional_ledger_entry_provider=(
                 ledger_reader.get_entry if ledger_reader is not None else None
             ),
@@ -702,8 +718,11 @@ def _create_service(
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
     execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None = None,
+    deployment_profile: str = "reference",
 ) -> ApiService:
     credentials = dict(credentials or {})
+    if deployment_profile not in {"reference", "integrated"}:
+        raise ValueError("deployment_profile must be reference or integrated")
     if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
         raise ValueError("API authentication and a 32-byte trusted mandate key are required")
     if recovery_evidence_max_age_seconds < 1:
@@ -782,6 +801,18 @@ def _create_service(
         raise ValueError(
             "an operational_snapshot_provider is required for source-backed reconciliation"
         )
+    if deployment_profile == "integrated":
+        if credentials or jwt_authenticator is None or allowed_tenants is None:
+            raise ValueError(
+                "integrated profile requires OIDC without static tokens and an explicit "
+                "provisioned tenant registry"
+            )
+        if operational_snapshot_provider is None or institutional_ledger_entry_provider is None:
+            raise ValueError(
+                "integrated profile requires trusted snapshot and institutional ledger sources"
+            )
+        if isinstance(adapter, FixtureAdapter) and not tenant_adapters:
+            raise ValueError("integrated profile requires a configured execution adapter")
     store = LifecycleStore(database_path)
     return ApiService(
         credentials=credentials,
@@ -795,6 +826,7 @@ def _create_service(
         tenant_stores={"default": store},
         tenant_store_lock=RLock(),
         allowed_tenants=allowed_tenants,
+        deployment_profile=deployment_profile,
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
@@ -820,6 +852,7 @@ def create_app(
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
     execution_adapters_by_tenant: Mapping[str, ExecutionAdapter] | None = None,
+    deployment_profile: str = "reference",
     max_request_bytes: int = 1_048_576,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
@@ -876,6 +909,7 @@ def create_app(
             recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
             execution_adapter=execution_adapter,
             execution_adapters_by_tenant=execution_adapters_by_tenant,
+            deployment_profile=deployment_profile,
         )
         if credentials is not None and trusted_public_key is not None
         else None
@@ -967,6 +1001,7 @@ def create_app(
             request.app.state.api_service = service
         return {
             "status": "ready",
+            "deployment_profile": service.deployment_profile,
             "snapshot_provider": (
                 "injected" if service.operational_snapshot_provider else "caller-supplied"
             ),

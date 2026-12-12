@@ -536,6 +536,41 @@ def test_non_fixture_execution_adapter_requires_trusted_snapshot_provider(tmp_pa
         )
 
 
+def test_integrated_profile_rejects_reference_auth_and_adapters(tmp_path) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    with pytest.raises(ValueError, match="integrated profile requires OIDC"):
+        create_app(
+            credentials={"local": ApiCredential(FULL_TOKEN, FULL_SCOPES)},
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            database_path=tmp_path / "integrated.sqlite3",
+            deployment_profile="integrated",
+        )
+
+
+def test_integrated_profile_reports_connected_dependencies(tmp_path) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    app = create_app(
+        credentials={},
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        database_path=tmp_path / "integrated.sqlite3",
+        jwt_authenticator=object(),  # Readiness does not authenticate a token.
+        allowed_tenants=frozenset({"institution-a"}),
+        operational_snapshot_provider=lambda _identity, _intent: None,
+        institutional_ledger_entry_provider=lambda _tenant, _principal, _intent_id: None,
+        execution_adapter=HttpJsonExecutionAdapter(
+            "https://provider.example/execute", "synthetic-token"
+        ),
+        deployment_profile="integrated",
+    )
+    with TestClient(app) as client:
+        assert client.get("/ready").json() == {
+            "status": "ready",
+            "deployment_profile": "integrated",
+            "snapshot_provider": "injected",
+            "execution_adapter": "injected",
+        }
+
+
 def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
     credentials = {
         "read-only": ApiCredential(
@@ -911,6 +946,7 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         assert readiness.status_code == 200
         assert readiness.json() == {
             "status": "ready",
+            "deployment_profile": "reference",
             "snapshot_provider": "injected",
             "execution_adapter": "injected",
         }
@@ -1472,6 +1508,7 @@ def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(
         assert readiness.status_code == 200
         assert readiness.json() == {
             "status": "ready",
+            "deployment_profile": "reference",
             "snapshot_provider": "injected",
             "execution_adapter": "fixture",
         }

@@ -31,6 +31,7 @@ describe("institution API client", () => {
       headers: { get: () => "application/json" },
       json: async () => ({
         status: "ready",
+        deployment_profile: "reference",
         snapshot_provider: "injected",
         execution_adapter: "fixture",
       }),
