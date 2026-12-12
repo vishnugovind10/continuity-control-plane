@@ -15,7 +15,8 @@ from continuity.engine import (
     delegate_mandate,
     evaluate,
     fixture_execute,
-    reconcile,
+    reconcile_from_ledger,
+    reconcile_ledger,
     retry_allowed,
     sign_mandate,
     validate_transition,
@@ -31,10 +32,12 @@ from continuity.models import (
     EvidenceBundle,
     ExecutionReceipt,
     ExecutionRecord,
+    InstitutionalLedgerEntry,
     Intent,
     Mandate,
     Observation,
     Reconciliation,
+    ReconciliationRules,
     SignatureEnvelope,
     StateEvent,
 )
@@ -339,10 +342,134 @@ def test_network_finality_does_not_imply_settlement() -> None:
         observed_at=NOW,
         provenance="independent-source",
     )
-    result = reconcile(intent, receipt, ledger_amount=Decimal("24"), observation=observation)
+    ledger_entry = InstitutionalLedgerEntry(
+        ledger_entry_id="ledger-diverged",
+        source="fixture-ledger",
+        intent_id=intent.intent_id,
+        status="SETTLED",
+        beneficiary=intent.beneficiary,
+        asset=intent.asset,
+        amount=Decimal("24"),
+        observed_at=NOW,
+    )
+    result = reconcile_ledger(
+        intent, receipt, ledger_entry, observations=(observation,), now=NOW
+    )
     assert result.network_finality
     assert not result.institutional_settlement
     assert result.status == "MISMATCHED"
+
+
+def test_reconciliation_requires_a_source_attributed_settled_ledger_entry() -> None:
+    intent, _ = _base("ledger-contract")
+    receipt = fixture_execute(intent, "ledger-contract-key")
+    observation = Observation(
+        observation_id="ledger-network-observation",
+        source="network-observer",
+        subject="fixture-network",
+        status="FINALIZED",
+        observed_at=NOW,
+        provenance="independent fixture",
+    )
+    absent = reconcile_ledger(intent, receipt, None, observations=(observation,), now=NOW)
+    assert absent.status == "INSUFFICIENT_EVIDENCE"
+    assert "INSTITUTIONAL_LEDGER_ENTRY_MISSING" in absent.reason_codes
+    assert not absent.institutional_settlement
+
+    pending_entry = InstitutionalLedgerEntry(
+        ledger_entry_id="ledger-pending",
+        source="core-ledger-fixture",
+        intent_id=intent.intent_id,
+        status="PENDING",
+        beneficiary=intent.beneficiary,
+        asset=intent.asset,
+        amount=intent.amount,
+        observed_at=NOW,
+    )
+    pending = reconcile_ledger(
+        intent, receipt, pending_entry, observations=(observation,), now=NOW
+    )
+    assert pending.status == "PENDING"
+    assert not pending.institutional_settlement
+
+    settled_entry = pending_entry.model_copy(
+        update={
+            "ledger_entry_id": "ledger-settled",
+            "status": "BOOKED",
+            "amount": intent.amount + Decimal("0.005"),
+        }
+    )
+    configured = ReconciliationRules(
+        rules_id="booked-ledger-demo",
+        accepted_ledger_statuses=frozenset({"BOOKED"}),
+        amount_tolerance=Decimal("0.01"),
+    )
+    settled = reconcile_ledger(
+        intent,
+        receipt,
+        settled_entry,
+        observations=(observation,),
+        now=NOW,
+        rules=configured,
+    )
+    assert settled.status == "MATCHED"
+    assert settled.institutional_settlement
+    assert settled.rules == configured
+
+    try:
+        ReconciliationRules(accepted_ledger_statuses=frozenset())
+    except ValueError as error:
+        assert "accepted_ledger_statuses" in str(error)
+    else:
+        raise AssertionError("empty settlement status policy was accepted")
+
+    stale_entry = settled_entry.model_copy(
+        update={"observed_at": NOW - timedelta(minutes=10)}
+    )
+    stale = reconcile_ledger(
+        intent,
+        receipt,
+        stale_entry,
+        observations=(observation,),
+        now=NOW,
+        rules=configured,
+    )
+    assert stale.status == "INSUFFICIENT_EVIDENCE"
+    assert "INSTITUTIONAL_LEDGER_OBSERVATION_STALE" in stale.reason_codes
+
+
+def test_reconcile_from_ledger_uses_reader_interface() -> None:
+    intent, _ = _base("ledger-reader")
+    receipt = fixture_execute(intent, "ledger-reader-key")
+    entry = InstitutionalLedgerEntry(
+        ledger_entry_id="reader-entry",
+        source="ledger-reader-fixture",
+        intent_id=intent.intent_id,
+        status="SETTLED",
+        beneficiary=intent.beneficiary,
+        asset=intent.asset,
+        amount=intent.amount,
+        observed_at=NOW,
+    )
+
+    class FixtureReader:
+        def get_entry(self, intent_id: str) -> InstitutionalLedgerEntry | None:
+            return entry if intent_id == intent.intent_id else None
+
+    observation = Observation(
+        observation_id="reader-network-observation",
+        source="network-observer",
+        subject="fixture-network",
+        status="FINALIZED",
+        observed_at=NOW,
+        provenance="independent fixture",
+    )
+    result = reconcile_from_ledger(
+        intent, receipt, FixtureReader(), observations=(observation,), now=NOW
+    )
+    assert result.status == "MATCHED"
+    assert result.ledger_entry_id == entry.ledger_entry_id
+    assert result.ledger_source == entry.source
 
 
 def test_evidence_tampering_is_detected() -> None:
@@ -367,7 +494,19 @@ def test_evidence_verifier_rejects_false_matched_claim() -> None:
         observed_at=NOW,
         provenance="fixture-source",
     )
-    false_match = reconcile(intent, receipt, observation=observation).model_copy(
+    ledger_entry = InstitutionalLedgerEntry(
+        ledger_entry_id="ledger-false-match",
+        source="fixture-ledger",
+        intent_id=intent.intent_id,
+        status="SETTLED",
+        beneficiary=intent.beneficiary,
+        asset=intent.asset,
+        amount=intent.amount,
+        observed_at=NOW,
+    )
+    false_match = reconcile_ledger(
+        intent, receipt, ledger_entry, observations=(observation,), now=NOW
+    ).model_copy(
         update={"status": "MATCHED", "reason_codes": (), "institutional_settlement": True}
     )
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("4c" * 32))
@@ -379,6 +518,7 @@ def test_evidence_verifier_rejects_false_matched_claim() -> None:
         execution=receipt,
         observations=(observation,),
         reconciliation=false_match,
+        ledger_entry=ledger_entry,
         ledger_beneficiary=intent.beneficiary,
         ledger_amount=intent.amount,
     )
@@ -405,6 +545,8 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "state-event.schema.json": StateEvent,
         "execution-record.schema.json": ExecutionRecord,
         "reconciliation.schema.json": Reconciliation,
+        "institutional-ledger-entry.schema.json": InstitutionalLedgerEntry,
+        "reconciliation-rules.schema.json": ReconciliationRules,
         "evidence-bundle.schema.json": EvidenceBundle,
         "mandate-signature.schema.json": SignatureEnvelope,
         "customer-profile.schema.json": CustomerProfile,

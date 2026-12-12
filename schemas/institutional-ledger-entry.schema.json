@@ -1,0 +1,70 @@
+{
+  "additionalProperties": false,
+  "description": "Versioned, source-attributed institutional ledger observation.",
+  "properties": {
+    "amount": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Amount"
+    },
+    "asset": {
+      "minLength": 1,
+      "title": "Asset",
+      "type": "string"
+    },
+    "beneficiary": {
+      "minLength": 1,
+      "title": "Beneficiary",
+      "type": "string"
+    },
+    "intent_id": {
+      "minLength": 1,
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "ledger_entry_id": {
+      "minLength": 1,
+      "title": "Ledger Entry Id",
+      "type": "string"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "status": {
+      "minLength": 1,
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ledger_entry_id",
+    "source",
+    "intent_id",
+    "status",
+    "beneficiary",
+    "asset",
+    "amount",
+    "observed_at"
+  ],
+  "title": "InstitutionalLedgerEntry",
+  "type": "object"
+}

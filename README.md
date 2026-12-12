@@ -27,6 +27,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Adapter conformance behavior for stable idempotent replay, key reuse conflict and partial or mismatched receipts retained as unresolved evidence.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
+- A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
@@ -123,6 +124,7 @@ When observations are supplied to the gateway, their timestamps are checked agai
 
 The lifecycle log's ordering, duplicate-event, and transition semantics are documented in [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
 The fixture gateway sequence and its persistence boundaries are documented in [Execution gateway](docs/implementation/EXECUTION_GATEWAY.md).
+The ledger adapter boundary and reconciliation semantics are documented in [Ledger reconciliation](docs/implementation/RECONCILIATION.md).
 
 ## Independently verifying evidence
 

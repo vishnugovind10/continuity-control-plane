@@ -13,10 +13,16 @@ from continuity.engine import (
     delegate_mandate,
     evaluate,
     fixture_execute,
-    reconcile,
+    reconcile_ledger,
     verify_evidence,
 )
-from continuity.models import DecisionKind, Intent, Mandate, Observation
+from continuity.models import (
+    DecisionKind,
+    InstitutionalLedgerEntry,
+    Intent,
+    Mandate,
+    Observation,
+)
 
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 SCENARIOS = (
@@ -109,17 +115,27 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
             }
         )
         observation = observation.model_copy(update={"status": "DEGRADED", "fresh": False})
+    ledger_entry = (
+        InstitutionalLedgerEntry(
+            ledger_entry_id=f"ledger-{name}",
+            source="independent-institutional-ledger",
+            intent_id=intent.intent_id,
+            status="SETTLED",
+            beneficiary=ledger_beneficiary,
+            asset=intent.asset,
+            amount=Decimal("24") if name == "settlement-divergence" else intent.amount,
+            observed_at=NOW,
+        )
+        if receipt
+        else None
+    )
     reconciliation = (
-        reconcile(
+        reconcile_ledger(
             intent,
             receipt,
-            ledger_beneficiary=ledger_beneficiary if receipt else None,
-            ledger_amount=intent.amount
-            if receipt and name != "settlement-divergence"
-            else Decimal("24")
-            if receipt
-            else None,
-            observation=observation if receipt else None,
+            ledger_entry,
+            observations=(observation,),
+            now=NOW,
         )
         if receipt
         else None
@@ -134,6 +150,7 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
         execution=receipt,
         observations=(observation,),
         reconciliation=reconciliation,
+        ledger_entry=ledger_entry,
         ledger_beneficiary=ledger_beneficiary if receipt else None,
         ledger_amount=(Decimal("24") if name == "settlement-divergence" else intent.amount)
         if receipt

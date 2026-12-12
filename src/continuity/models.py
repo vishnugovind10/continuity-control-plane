@@ -141,13 +141,13 @@ class ExecutionRecord(StrictModel):
 
 
 class Observation(StrictModel):
-    observation_id: str
-    source: str
-    subject: str
-    status: str
+    observation_id: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+    status: str = Field(min_length=1)
     observed_at: datetime
     fresh: bool = True
-    provenance: str
+    provenance: str = Field(min_length=1)
 
 
 class StateEvent(StrictModel):
@@ -171,13 +171,52 @@ class CustomerProfile(StrictModel):
     max_exposure: Decimal = Field(gt=0)
 
 
+class InstitutionalLedgerEntry(StrictModel):
+    """Versioned, source-attributed institutional ledger observation."""
+
+    ledger_entry_id: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    intent_id: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    beneficiary: str = Field(min_length=1)
+    asset: str = Field(min_length=1)
+    amount: Decimal = Field(ge=0)
+    observed_at: datetime
+
+
+class ReconciliationRules(StrictModel):
+    """Versioned decision policy for matching external execution and ledger facts."""
+
+    rules_id: str = Field(default="strict-ledger-settlement", min_length=1)
+    accepted_ledger_statuses: frozenset[str] = frozenset({"SETTLED"})
+    amount_tolerance: Decimal = Field(default=Decimal("0"), ge=0)
+    require_finality: bool = True
+    max_ledger_age_seconds: int = Field(default=300, gt=0)
+    max_observation_age_seconds: int = Field(default=60, gt=0)
+    max_clock_skew_seconds: int = Field(default=30, ge=0)
+    minimum_observation_sources: int = Field(default=1, ge=1)
+
+    @model_validator(mode="after")
+    def require_accepted_settlement_status(self) -> ReconciliationRules:
+        if not self.accepted_ledger_statuses or any(
+            not status.strip() for status in self.accepted_ledger_statuses
+        ):
+            raise ValueError("accepted_ledger_statuses must contain non-empty values")
+        return self
+
+
 class Reconciliation(StrictModel):
+    schema_version: str = "2.0"
     reconciliation_id: str
     intent_id: str
     status: str
     reason_codes: tuple[str, ...]
     network_finality: bool
     institutional_settlement: bool
+    evaluated_at: datetime
+    rules: ReconciliationRules = Field(default_factory=ReconciliationRules)
+    ledger_entry_id: str | None = None
+    ledger_source: str | None = None
 
 
 class EvidenceBundle(StrictModel):

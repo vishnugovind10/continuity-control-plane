@@ -1,0 +1,42 @@
+# Ledger interface and reconciliation
+
+`InstitutionalLedgerReader` is a read-only adapter boundary:
+
+```python
+def get_entry(self, intent_id: str) -> InstitutionalLedgerEntry | None: ...
+```
+
+Adapters return an `InstitutionalLedgerEntry` with a schema version, entry ID,
+source identity, intent binding, settlement status, beneficiary, asset, amount
+and observation timestamp. `reconcile_from_ledger()` fetches that entry and
+passes it with an execution receipt and source-labeled observations to the
+deterministic reconciliation engine. The repository includes only fixture
+readers in tests; no live ledger connector is configured.
+
+Each `Reconciliation` records a `ReconciliationRules` snapshot and evaluation
+time. Rules control accepted ledger statuses, amount tolerance, maximum ledger
+and infrastructure observation ages, allowed future clock skew, minimum
+distinct observation sources per subject, and whether network finality is
+required. Defaults accept only a `SETTLED` ledger entry, require exact amounts
+and network finality, allow a five-minute ledger age, a one-minute observation
+age, 30 seconds of future skew and one observation source.
+
+`MATCHED` requires a confirmed execution receipt bound to the intent, required
+network finality, a source-attributed institutional ledger entry with an
+accepted settlement status, matching beneficiary/asset/amount, and fresh
+observations meeting the configured distinct-source count. Missing, stale or
+clock-skewed evidence cannot match. Pending ledger status remains `PENDING`;
+conflicts and economic divergence remain explicit failures.
+
+Evidence bundles include the full ledger entry in their signed claims. The
+standalone verifier reruns reconciliation from the signed intent, receipt,
+ledger entry, observations and rules snapshot, then compares the result. This
+proves the bundle is internally consistent and unchanged; it does not
+authenticate the ledger adapter or prove that the source reported truthfully.
+
+The scalar `reconcile()` helper remains for compatibility, but it produces a
+match only when the caller supplies a complete ledger status, source and
+timestamp. New integrations should use `reconcile_from_ledger()` or
+`reconcile_ledger()` directly. The reconciliation contract is schema version
+2.0 because a source-attributed ledger record and explicit rule snapshot are
+now required to support a matched institutional settlement claim.

@@ -1,22 +1,120 @@
 {
+  "$defs": {
+    "ReconciliationRules": {
+      "additionalProperties": false,
+      "description": "Versioned decision policy for matching external execution and ledger facts.",
+      "properties": {
+        "accepted_ledger_statuses": {
+          "default": [
+            "SETTLED"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Accepted Ledger Statuses",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "amount_tolerance": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": "0",
+          "title": "Amount Tolerance"
+        },
+        "max_clock_skew_seconds": {
+          "default": 30,
+          "minimum": 0,
+          "title": "Max Clock Skew Seconds",
+          "type": "integer"
+        },
+        "max_ledger_age_seconds": {
+          "default": 300,
+          "exclusiveMinimum": 0,
+          "title": "Max Ledger Age Seconds",
+          "type": "integer"
+        },
+        "max_observation_age_seconds": {
+          "default": 60,
+          "exclusiveMinimum": 0,
+          "title": "Max Observation Age Seconds",
+          "type": "integer"
+        },
+        "minimum_observation_sources": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Minimum Observation Sources",
+          "type": "integer"
+        },
+        "require_finality": {
+          "default": true,
+          "title": "Require Finality",
+          "type": "boolean"
+        },
+        "rules_id": {
+          "default": "strict-ledger-settlement",
+          "minLength": 1,
+          "title": "Rules Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "title": "ReconciliationRules",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
+    "evaluated_at": {
+      "format": "date-time",
+      "title": "Evaluated At",
       "type": "string"
     },
-    "reconciliation_id": {
-      "title": "Reconciliation Id",
-      "type": "string"
+    "institutional_settlement": {
+      "title": "Institutional Settlement",
+      "type": "boolean"
     },
     "intent_id": {
       "title": "Intent Id",
       "type": "string"
     },
-    "status": {
-      "title": "Status",
-      "type": "string"
+    "ledger_entry_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ledger Entry Id"
+    },
+    "ledger_source": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ledger Source"
+    },
+    "network_finality": {
+      "title": "Network Finality",
+      "type": "boolean"
     },
     "reason_codes": {
       "items": {
@@ -25,13 +123,21 @@
       "title": "Reason Codes",
       "type": "array"
     },
-    "network_finality": {
-      "title": "Network Finality",
-      "type": "boolean"
+    "reconciliation_id": {
+      "title": "Reconciliation Id",
+      "type": "string"
     },
-    "institutional_settlement": {
-      "title": "Institutional Settlement",
-      "type": "boolean"
+    "rules": {
+      "$ref": "#/$defs/ReconciliationRules"
+    },
+    "schema_version": {
+      "default": "2.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
     }
   },
   "required": [
@@ -40,7 +146,8 @@
     "status",
     "reason_codes",
     "network_finality",
-    "institutional_settlement"
+    "institutional_settlement",
+    "evaluated_at"
   ],
   "title": "Reconciliation",
   "type": "object"

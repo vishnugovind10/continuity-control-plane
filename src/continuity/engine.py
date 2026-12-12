@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
+from typing import Protocol
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -20,10 +21,12 @@ from continuity.models import (
     DecisionKind,
     EvidenceBundle,
     ExecutionReceipt,
+    InstitutionalLedgerEntry,
     Intent,
     Mandate,
     Observation,
     Reconciliation,
+    ReconciliationRules,
     SignatureEnvelope,
 )
 
@@ -380,6 +383,137 @@ class FixtureAdapter:
         return receipt
 
 
+class InstitutionalLedgerReader(Protocol):
+    """Read-only, versioned integration boundary for institutional ledger adapters."""
+
+    def get_entry(self, intent_id: str) -> InstitutionalLedgerEntry | None: ...
+
+
+def reconcile_from_ledger(
+    intent: Intent,
+    receipt: ExecutionReceipt | None,
+    ledger: InstitutionalLedgerReader,
+    *,
+    observations: tuple[Observation, ...],
+    now: datetime,
+    rules: ReconciliationRules | None = None,
+) -> Reconciliation:
+    """Fetch a versioned ledger entry through its adapter and reconcile it."""
+    return reconcile_ledger(
+        intent,
+        receipt,
+        ledger.get_entry(intent.intent_id),
+        observations=observations,
+        now=now,
+        rules=rules,
+    )
+
+
+def reconcile_ledger(
+    intent: Intent,
+    receipt: ExecutionReceipt | None,
+    ledger_entry: InstitutionalLedgerEntry | None,
+    *,
+    observations: tuple[Observation, ...] = (),
+    now: datetime,
+    rules: ReconciliationRules | None = None,
+) -> Reconciliation:
+    """Apply an immutable rule snapshot to execution, ledger and independent observations."""
+    selected_rules = rules or ReconciliationRules()
+    if now.utcoffset() is None:
+        raise ValueError("reconciliation time must be timezone-aware")
+    reasons: set[str] = set()
+    insufficient = False
+    pending = False
+
+    if receipt is None:
+        reasons.add("EXECUTION_RECEIPT_MISSING")
+        insufficient = True
+    elif receipt.status != "CONFIRMED":
+        reasons.add("EXECUTION_NOT_CONFIRMED")
+        insufficient = True
+    if receipt is not None and receipt.intent_id != intent.intent_id:
+        reasons.add("EXECUTION_INTENT_MISMATCH")
+    if receipt is not None and receipt.beneficiary != intent.beneficiary:
+        reasons.add("BENEFICIARY_SUBSTITUTION")
+    if receipt is not None and receipt.asset != intent.asset:
+        reasons.add("EXECUTION_ASSET_MISMATCH")
+    if (
+        receipt is not None
+        and abs(receipt.amount - intent.amount) > selected_rules.amount_tolerance
+    ):
+        reasons.add("EXECUTION_AMOUNT_MISMATCH")
+    if receipt is not None and selected_rules.require_finality and not receipt.network_finality:
+        reasons.add("NETWORK_FINALITY_MISSING")
+
+    if ledger_entry is None:
+        reasons.add("INSTITUTIONAL_LEDGER_ENTRY_MISSING")
+        insufficient = True
+    else:
+        if ledger_entry.intent_id != intent.intent_id:
+            reasons.add("INSTITUTIONAL_LEDGER_ENTRY_BINDING_MISMATCH")
+        if ledger_entry.status not in selected_rules.accepted_ledger_statuses:
+            if ledger_entry.status in {"PENDING", "BOOKED", "POSTED"}:
+                reasons.add("INSTITUTIONAL_SETTLEMENT_PENDING")
+                pending = True
+            else:
+                reasons.add("INSTITUTIONAL_LEDGER_STATUS_UNACCEPTED")
+        ledger_age = now - ledger_entry.observed_at
+        if ledger_age > timedelta(seconds=selected_rules.max_ledger_age_seconds):
+            reasons.add("INSTITUTIONAL_LEDGER_OBSERVATION_STALE")
+            insufficient = True
+        elif ledger_age < -timedelta(seconds=selected_rules.max_clock_skew_seconds):
+            reasons.add("INSTITUTIONAL_LEDGER_CLOCK_SKEW")
+            insufficient = True
+        if ledger_entry.beneficiary != intent.beneficiary:
+            reasons.add("INSTITUTIONAL_LEDGER_BENEFICIARY_MISMATCH")
+        if ledger_entry.asset != intent.asset:
+            reasons.add("INSTITUTIONAL_LEDGER_ASSET_MISMATCH")
+        if abs(ledger_entry.amount - intent.amount) > selected_rules.amount_tolerance:
+            reasons.add("INSTITUTIONAL_LEDGER_AMOUNT_MISMATCH")
+
+    if not observations:
+        reasons.add("INDEPENDENT_OBSERVATION_MISSING")
+        insufficient = True
+    else:
+        fresh, observation_reasons = assess_observations(
+            observations,
+            now=now,
+            max_age=timedelta(seconds=selected_rules.max_observation_age_seconds),
+            max_clock_skew=timedelta(seconds=selected_rules.max_clock_skew_seconds),
+            minimum_sources=selected_rules.minimum_observation_sources,
+        )
+        if not fresh:
+            reasons.update(observation_reasons)
+            insufficient = True
+
+    substantive_reasons = reasons - {"INSTITUTIONAL_SETTLEMENT_PENDING"}
+    status = (
+        "INSUFFICIENT_EVIDENCE"
+        if insufficient
+        else "MISMATCHED"
+        if substantive_reasons
+        else "PENDING"
+        if pending
+        else "MATCHED"
+    )
+    return Reconciliation(
+        reconciliation_id=(
+            f"recon-{intent.intent_id}-{selected_rules.rules_id}-"
+            f"{ledger_entry.ledger_entry_id if ledger_entry else 'missing'}"
+        ),
+        intent_id=intent.intent_id,
+        status=status,
+        reason_codes=tuple(sorted(reasons)),
+        network_finality=receipt.network_finality if receipt else False,
+        institutional_settlement=status == "MATCHED",
+        evaluated_at=now,
+        rules=selected_rules,
+        ledger_entry_id=ledger_entry.ledger_entry_id if ledger_entry else None,
+        ledger_source=ledger_entry.source if ledger_entry else None,
+    )
+
+
 def reconcile(
     intent: Intent,
     receipt: ExecutionReceipt | None,
@@ -387,44 +521,49 @@ def reconcile(
     ledger_beneficiary: str | None = None,
     ledger_amount: Decimal | None = None,
     observation: Observation | None = None,
+    ledger_entry: InstitutionalLedgerEntry | None = None,
+    ledger_status: str | None = None,
+    ledger_source: str | None = None,
+    ledger_observed_at: datetime | None = None,
+    rules: ReconciliationRules | None = None,
 ) -> Reconciliation:
-    reasons: list[str] = []
-    if receipt is None:
-        return Reconciliation(
-            reconciliation_id=f"recon-{intent.intent_id}",
+    """Compatibility wrapper; ledger matches require an explicit typed settlement entry."""
+    legacy_fields = (
+        ledger_beneficiary,
+        ledger_amount,
+        ledger_status,
+        ledger_source,
+        ledger_observed_at,
+    )
+    if ledger_entry is None and all(value is not None for value in legacy_fields):
+        ledger_entry = InstitutionalLedgerEntry(
+            ledger_entry_id=f"legacy-{intent.intent_id}",
+            source=ledger_source or "",
             intent_id=intent.intent_id,
-            status="PENDING",
-            reason_codes=("EXECUTION_RECEIPT_MISSING",),
-            network_finality=False,
-            institutional_settlement=False,
+            status=ledger_status or "",
+            beneficiary=ledger_beneficiary or "",
+            asset=intent.asset,
+            amount=ledger_amount or Decimal("0"),
+            observed_at=ledger_observed_at,
         )
-    if receipt.beneficiary != intent.beneficiary:
-        reasons.append("BENEFICIARY_SUBSTITUTION")
-    if receipt.asset != intent.asset or receipt.amount != intent.amount:
-        reasons.append("EXECUTION_DIFFERS_FROM_INTENT")
-    if ledger_beneficiary is not None and ledger_beneficiary != intent.beneficiary:
-        reasons.append("INSTITUTIONAL_LEDGER_DIVERGENCE")
-    if ledger_amount is not None and ledger_amount != intent.amount:
-        reasons.append("INSTITUTIONAL_LEDGER_DIVERGENCE")
-    if observation is None:
-        reasons.append("INDEPENDENT_OBSERVATION_MISSING")
-    elif not observation.fresh:
-        reasons.append("OBSERVATION_STALE")
-    if reasons:
-        status = (
-            "INSUFFICIENT_EVIDENCE"
-            if "INDEPENDENT_OBSERVATION_MISSING" in reasons
-            else "MISMATCHED"
+    observations = (observation,) if observation is not None else ()
+    evaluated_at = max(
+        item
+        for item in (
+            ledger_entry.observed_at if ledger_entry else None,
+            observation.observed_at if observation else None,
+            receipt.observed_at if receipt else None,
+            intent.created_at,
         )
-    else:
-        status = "MATCHED"
-    return Reconciliation(
-        reconciliation_id=f"recon-{intent.intent_id}",
-        intent_id=intent.intent_id,
-        status=status,
-        reason_codes=tuple(sorted(set(reasons))),
-        network_finality=receipt.network_finality,
-        institutional_settlement=status == "MATCHED",
+        if item is not None
+    )
+    return reconcile_ledger(
+        intent,
+        receipt,
+        ledger_entry,
+        observations=observations,
+        now=evaluated_at,
+        rules=rules,
     )
 
 
@@ -437,6 +576,7 @@ def create_evidence(
     execution: ExecutionReceipt | None = None,
     observations: tuple[Observation, ...] = (),
     reconciliation: Reconciliation | None = None,
+    ledger_entry: InstitutionalLedgerEntry | None = None,
     ledger_beneficiary: str | None = None,
     ledger_amount: Decimal | None = None,
 ) -> EvidenceBundle:
@@ -452,6 +592,9 @@ def create_evidence(
         "reconciliation": reconciliation.model_dump(mode="json") if reconciliation else None,
         "claims": {
             "authorised_intent_sha256": intent_digest(intent),
+            "institutional_ledger_entry": (
+                ledger_entry.model_dump(mode="json") if ledger_entry else None
+            ),
             "institutional_ledger_beneficiary": ledger_beneficiary,
             "institutional_ledger_amount": str(ledger_amount)
             if ledger_amount is not None
@@ -513,26 +656,33 @@ def verify_evidence(bundle: EvidenceBundle) -> tuple[bool, str]:
         return False, "MANDATE_SIGNATURE_INVALID"
     if bundle.reconciliation:
         reconciliation = bundle.reconciliation
+        if reconciliation.schema_version != "2.0":
+            return False, "UNSUPPORTED_RECONCILIATION_SCHEMA"
+        if reconciliation.rules.schema_version != "1.0":
+            return False, "UNSUPPORTED_RECONCILIATION_RULES_SCHEMA"
         if reconciliation.intent_id != bundle.intent.intent_id:
             return False, "RECONCILIATION_INTENT_MISMATCH"
         if reconciliation.institutional_settlement != (reconciliation.status == "MATCHED"):
             return False, "SETTLEMENT_STATUS_CONTRADICTION"
-        if reconciliation.status == "MATCHED":
-            receipt = bundle.execution
-            observations = [observation for observation in bundle.observations if observation.fresh]
-            ledger_amount = bundle.claims.get("institutional_ledger_amount")
-            ledger_beneficiary = bundle.claims.get("institutional_ledger_beneficiary")
-            if (
-                receipt is None
-                or not receipt.network_finality
-                or not observations
-                or receipt.beneficiary != bundle.intent.beneficiary
-                or receipt.asset != bundle.intent.asset
-                or receipt.amount != bundle.intent.amount
-                or ledger_beneficiary != bundle.intent.beneficiary
-                or ledger_amount != str(bundle.intent.amount)
-            ):
-                return False, "RECONCILIATION_CLAIM_INVALID"
-        elif reconciliation.status == "MISMATCHED" and not reconciliation.reason_codes:
-            return False, "MISMATCH_REASON_MISSING"
+        ledger_payload = bundle.claims.get("institutional_ledger_entry")
+        try:
+            ledger_entry = (
+                InstitutionalLedgerEntry.model_validate(ledger_payload)
+                if ledger_payload is not None
+                else None
+            )
+            if ledger_entry and ledger_entry.schema_version != "1.0":
+                return False, "UNSUPPORTED_LEDGER_ENTRY_SCHEMA"
+            recomputed = reconcile_ledger(
+                bundle.intent,
+                bundle.execution,
+                ledger_entry,
+                observations=bundle.observations,
+                now=reconciliation.evaluated_at,
+                rules=reconciliation.rules,
+            )
+        except Exception:
+            return False, "RECONCILIATION_CLAIM_INVALID"
+        if recomputed != reconciliation:
+            return False, "RECONCILIATION_CLAIM_INVALID"
     return True, "VERIFIED_INTEGRITY"

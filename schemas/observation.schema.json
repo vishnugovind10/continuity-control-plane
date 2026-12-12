@@ -1,25 +1,14 @@
 {
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
+    "fresh": {
+      "default": true,
+      "title": "Fresh",
+      "type": "boolean"
     },
     "observation_id": {
+      "minLength": 1,
       "title": "Observation Id",
-      "type": "string"
-    },
-    "source": {
-      "title": "Source",
-      "type": "string"
-    },
-    "subject": {
-      "title": "Subject",
-      "type": "string"
-    },
-    "status": {
-      "title": "Status",
       "type": "string"
     },
     "observed_at": {
@@ -27,13 +16,29 @@
       "title": "Observed At",
       "type": "string"
     },
-    "fresh": {
-      "default": true,
-      "title": "Fresh",
-      "type": "boolean"
-    },
     "provenance": {
+      "minLength": 1,
       "title": "Provenance",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "status": {
+      "minLength": 1,
+      "title": "Status",
+      "type": "string"
+    },
+    "subject": {
+      "minLength": 1,
+      "title": "Subject",
       "type": "string"
     }
   },
