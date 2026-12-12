@@ -4,7 +4,7 @@ VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     "CREATED": frozenset({"VALIDATED", "REJECTED", "EXPIRED"}),
     "VALIDATED": frozenset({"AUTHORIZED", "REJECTED", "EXPIRED"}),
     "AUTHORIZED": frozenset({"RESERVED", "REJECTED", "EXPIRED"}),
-    "RESERVED": frozenset({"SUBMITTED", "FAILED", "EXPIRED"}),
+    "RESERVED": frozenset({"SUBMITTED", "REJECTED", "FAILED", "EXPIRED"}),
     "SUBMITTED": frozenset({"EXECUTION_UNKNOWN", "EXECUTED", "FAILED"}),
     "EXECUTION_UNKNOWN": frozenset({"EXECUTED", "FAILED", "COMPENSATION_REQUIRED"}),
     "EXECUTED": frozenset({"CONFIRMED", "SETTLEMENT_PENDING", "FAILED"}),

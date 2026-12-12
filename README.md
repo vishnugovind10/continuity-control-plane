@@ -21,11 +21,12 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
 - A durable SQLite lifecycle event log with serialized transitions, ordering, provenance, and replay-safe event IDs.
+- A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - Six machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
-The reservation ledger and lifecycle log coordinate only one local SQLite database. The lifecycle log is not tamper-proof or replicated. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
+The reservation ledger and lifecycle log each coordinate only one local SQLite database. The lifecycle log is not tamper-proof or replicated. Use file-backed SQLite paths for restart persistence; default in-memory stores are for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
 
 ## Web workspace
 
@@ -107,6 +108,7 @@ This repository does not yet provide a production API, authentication layer, liv
 Policy evaluation requires a caller to explicitly assert that required evidence is fresh; the default is `ABSTAIN`. A production integration must replace that fixture-level assertion with source-verified observations.
 
 The lifecycle log's ordering, duplicate-event, and transition semantics are documented in [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
+The fixture gateway sequence and its persistence boundaries are documented in [Execution gateway](docs/implementation/EXECUTION_GATEWAY.md).
 
 ## Independently verifying evidence
 

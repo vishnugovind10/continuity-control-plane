@@ -20,6 +20,7 @@ from continuity.engine import (
     verify_evidence,
     verify_mandate_signature,
 )
+from continuity.gateway import ExecutionGateway, OperationalSnapshot
 from continuity.models import (
     CustomerProfile,
     Decision,
@@ -121,9 +122,29 @@ def test_reservation_is_idempotent_and_respects_available_balance() -> None:
     ledger = ReservationLedger()
     assert ledger.reserve("key-1", intent, Decimal("30"))
     assert ledger.reserve("key-1", intent, Decimal("30"))
+    changed_amount = intent.model_copy(update={"amount": Decimal("24")})
+    assert not ledger.reserve("key-1", changed_amount, Decimal("30"))
     assert not ledger.reserve(
         "key-2", intent.model_copy(update={"intent_id": "second"}), Decimal("30")
     )
+
+
+def test_reservation_ledger_serializes_competing_balance_claims(tmp_path: Path) -> None:
+    ledger = ReservationLedger(tmp_path / "reservations.sqlite3")
+    first, _ = _base("reserve-a")
+    second, _ = _base("reserve-b")
+
+    def reserve(item: tuple[str, Intent]) -> bool:
+        key, intent = item
+        item_with_reservation = intent.model_copy(update={"amount": Decimal("60")})
+        return ledger.reserve(key, item_with_reservation, Decimal("100"))
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(reserve, (("key-a", first), ("key-b", second))))
+    assert sorted(results) == [False, True]
+    third, _ = _base("reserve-c")
+    oversized = third.model_copy(update={"amount": Decimal("50")})
+    assert not ledger.reserve("key-c", oversized, Decimal("100"))
 
 
 def test_fixture_adapter_is_idempotent_and_blocks_key_reuse() -> None:
@@ -367,6 +388,204 @@ def test_lifecycle_store_serializes_competing_transitions(tmp_path: Path) -> Non
         results = list(executor.map(append, options))
     assert sorted(results) == ["accepted", "conflict"]
     assert len(store.events("intent-1")) == 2
+
+
+def test_execution_gateway_revalidates_signed_mandate_before_dispatch() -> None:
+    intent, mandate = _base("gateway")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5d" * 32))
+    revoked = mandate.model_copy(update={"revoked": True})
+    snapshots = iter(
+        (
+            OperationalSnapshot(
+                mandate=mandate,
+                mandate_signature=sign_mandate(mandate, key),
+                trusted_public_key=key.public_key().public_bytes_raw(),
+                available_balance=Decimal("100"),
+                observation_fresh=True,
+            ),
+            OperationalSnapshot(
+                mandate=revoked,
+                mandate_signature=sign_mandate(revoked, key),
+                trusted_public_key=key.public_key().public_bytes_raw(),
+                available_balance=Decimal("100"),
+                observation_fresh=True,
+            ),
+        )
+    )
+    reservations = ReservationLedger()
+    lifecycle = LifecycleStore()
+    gateway = ExecutionGateway(
+        snapshots=lambda: next(snapshots),
+        clock=lambda: NOW,
+        reservations=reservations,
+        lifecycle=lifecycle,
+    )
+
+    result = gateway.execute(intent, "gateway-key")
+
+    assert result.state == "REJECTED"
+    assert result.decision.reason_codes == ("MANDATE_REVOKED",)
+    assert result.receipt is None
+    assert [event.next_state for event in lifecycle.events(intent.intent_id)] == [
+        "VALIDATED",
+        "AUTHORIZED",
+        "RESERVED",
+        "REJECTED",
+    ]
+    assert reservations.reserve(
+        "released-check", intent.model_copy(update={"intent_id": "another-intent"}), Decimal("25")
+    )
+
+
+def test_execution_gateway_records_confirmation_and_prevents_replay() -> None:
+    intent, mandate = _base("gateway-confirmed")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("6e" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+    lifecycle = LifecycleStore()
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(),
+        lifecycle=lifecycle,
+    )
+
+    first = gateway.execute(intent, "gateway-confirmed-key")
+    replay = gateway.execute(intent, "gateway-confirmed-key")
+
+    assert first.state == "CONFIRMED"
+    assert first.receipt is not None and first.receipt.status == "CONFIRMED"
+    assert replay.state == "CONFIRMED"
+    assert replay.receipt is None
+    assert replay.decision.outcome == DecisionKind.ABSTAIN
+    assert replay.decision.reason_codes == ("INTENT_ALREADY_PROCESSED",)
+    assert [event.next_state for event in lifecycle.events(intent.intent_id)] == [
+        "VALIDATED",
+        "AUTHORIZED",
+        "RESERVED",
+        "SUBMITTED",
+        "EXECUTED",
+        "CONFIRMED",
+    ]
+
+
+def test_execution_gateway_keeps_timeout_unknown_and_never_retries() -> None:
+    intent, mandate = _base("gateway-timeout")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("7f" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("25"),
+        observation_fresh=True,
+    )
+
+    class TimedOutAdapter:
+        calls = 0
+
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            self.calls += 1
+            raise TimeoutError("fixture timeout after submit")
+
+    adapter = TimedOutAdapter()
+    lifecycle = LifecycleStore()
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(),
+        lifecycle=lifecycle,
+        adapter=adapter,
+    )
+
+    first = gateway.execute(intent, "gateway-timeout-key")
+    retry = gateway.execute(intent, "gateway-timeout-key")
+
+    assert first.state == retry.state == "EXECUTION_UNKNOWN"
+    assert first.decision.outcome == DecisionKind.ABSTAIN
+    assert retry.decision.reason_codes == ("EXECUTION_OUTCOME_UNKNOWN",)
+    assert adapter.calls == 1
+    assert [event.next_state for event in lifecycle.events(intent.intent_id)][-2:] == [
+        "SUBMITTED",
+        "EXECUTION_UNKNOWN",
+    ]
+
+
+def test_execution_gateway_atomically_claims_concurrent_submissions() -> None:
+    intent, mandate = _base("gateway-race")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("8a" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+
+    class CountingAdapter:
+        calls = 0
+
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            self.calls += 1
+            return fixture_execute(intent, idempotency_key)
+
+    adapter = CountingAdapter()
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(),
+        lifecycle=LifecycleStore(),
+        adapter=adapter,
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                lambda _: gateway.execute(intent, "gateway-race-key"),
+                range(2),
+            )
+        )
+
+    assert adapter.calls == 1
+    assert sum(result.state == "CONFIRMED" for result in results) == 1
+    assert sum(result.decision.outcome == DecisionKind.ABSTAIN for result in results) == 1
+
+
+def test_execution_gateway_abstains_on_receipt_bound_to_another_intent() -> None:
+    intent, mandate = _base("gateway-bad-receipt")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("9b" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+
+    class MisboundAdapter:
+        def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+            return fixture_execute(intent, idempotency_key).model_copy(
+                update={"intent_id": "unrelated-intent"}
+            )
+
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        reservations=ReservationLedger(),
+        lifecycle=LifecycleStore(),
+        adapter=MisboundAdapter(),
+    )
+    result = gateway.execute(intent, "gateway-bad-receipt-key")
+
+    assert result.state == "EXECUTION_UNKNOWN"
+    assert result.decision.outcome == DecisionKind.ABSTAIN
+    assert result.decision.reason_codes == ("EXECUTION_RECEIPT_BINDING_MISMATCH",)
+    assert [event.next_state for event in gateway.lifecycle.events(intent.intent_id)][-1] == (
+        "EXECUTION_UNKNOWN"
+    )
 
 
 def test_hypothesis_transaction_limit_invariant() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from threading import RLock
 
 from continuity.lifecycle import validate_transition
 from continuity.models import StateEvent
@@ -12,6 +13,14 @@ from continuity.models import StateEvent
 
 class LifecycleConflict(ValueError):
     """Raised when a lifecycle event conflicts with recorded history."""
+
+
+def _serialized(method):
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class LifecycleStore:
@@ -22,6 +31,7 @@ class LifecycleStore:
     """
 
     def __init__(self, path: str | Path = ":memory:") -> None:
+        self._lock = RLock()
         self._uri = str(path) == ":memory:"
         self.path = (
             f"file:continuity-{id(self)}?mode=memory&cache=shared" if self._uri else str(path)
@@ -47,7 +57,42 @@ class LifecycleStore:
                 "CREATE INDEX IF NOT EXISTS lifecycle_intent_order "
                 "ON lifecycle_events(intent_id, sequence)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS execution_claims ("
+                "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
+                "intent_sha256 TEXT NOT NULL)"
+            )
 
+    @_serialized
+    def claim_execution(self, intent_id: str, idempotency_key: str, intent_sha256: str) -> bool:
+        """Atomically claim one intent and idempotency key before any gateway work."""
+        if not intent_id.strip() or not idempotency_key.strip() or not intent_sha256.strip():
+            raise ValueError("intent_id, idempotency_key, and intent_sha256 are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO execution_claims(intent_id,idempotency_key,intent_sha256) "
+                "VALUES(?,?,?)",
+                (intent_id, idempotency_key, intent_sha256),
+            )
+            if cursor.rowcount == 1:
+                connection.execute("COMMIT")
+                return True
+            existing = connection.execute(
+                "SELECT intent_id,idempotency_key,intent_sha256 FROM execution_claims "
+                "WHERE intent_id=? OR idempotency_key=?",
+                (intent_id, idempotency_key),
+            ).fetchone()
+            connection.execute("ROLLBACK")
+            if existing and (
+                existing["intent_id"],
+                existing["idempotency_key"],
+                existing["intent_sha256"],
+            ) == (intent_id, idempotency_key, intent_sha256):
+                return False
+            raise LifecycleConflict("EXECUTION_CLAIM_CONFLICT")
+
+    @_serialized
     def append(self, event: StateEvent) -> int:
         """Append the next valid event, or return its sequence on exact replay."""
         if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
@@ -95,6 +140,7 @@ class LifecycleStore:
             connection.execute("COMMIT")
             return int(cursor.lastrowid)
 
+    @_serialized
     def events(self, intent_id: str) -> tuple[StateEvent, ...]:
         """Return a stable snapshot of one intent's events in accepted order."""
         with closing(self._connect()) as connection:
@@ -104,6 +150,7 @@ class LifecycleStore:
             ).fetchall()
         return tuple(StateEvent.model_validate_json(row["event_json"]) for row in rows)
 
+    @_serialized
     def close(self) -> None:
         """Close the shared in-memory database anchor, if this store has one."""
         if self._anchor is not None:

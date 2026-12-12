@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
+from threading import RLock
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -184,44 +187,88 @@ def evaluate(
 class ReservationLedger:
     """Local SQLite reservation ledger. It does not coordinate institutions."""
 
-    def __init__(self, path: str = ":memory:") -> None:
-        self.connection = sqlite3.connect(path, isolation_level=None)
-        self.connection.execute("PRAGMA foreign_keys=ON")
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS reservations ("
-            "key TEXT PRIMARY KEY, intent_id TEXT UNIQUE, amount TEXT NOT NULL)"
+    def __init__(self, path: str | Path = ":memory:") -> None:
+        self._lock = RLock()
+        self._uri = str(path) == ":memory:"
+        self.path = (
+            f"file:continuity-reservations-{id(self)}?mode=memory&cache=shared"
+            if self._uri
+            else str(path)
         )
+        self._anchor = self._connect() if self._uri else None
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None, uri=self._uri)
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS reservations ("
+                "key TEXT PRIMARY KEY, intent_id TEXT UNIQUE, amount TEXT NOT NULL, "
+                "intent_sha256 TEXT)"
+            )
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(reservations)")}
+            if "intent_sha256" not in columns:
+                connection.execute("ALTER TABLE reservations ADD COLUMN intent_sha256 TEXT")
 
     def reserve(self, idempotency_key: str, intent: Intent, available: Decimal) -> bool:
         if not idempotency_key:
             raise ValueError("idempotency key is required")
-        try:
-            self.connection.execute("BEGIN IMMEDIATE")
-            existing = self.connection.execute(
-                "SELECT intent_id FROM reservations WHERE key=?", (idempotency_key,)
+        with self._lock:
+            return self._reserve(idempotency_key, intent, available)
+
+    def _reserve(self, idempotency_key: str, intent: Intent, available: Decimal) -> bool:
+        digest = intent_digest(intent)
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT intent_id, amount, intent_sha256 FROM reservations WHERE key=?",
+                (idempotency_key,),
             ).fetchone()
             if existing:
-                self.connection.execute("ROLLBACK")
-                return existing[0] == intent.intent_id
+                connection.execute("ROLLBACK")
+                return existing == (intent.intent_id, str(intent.amount), digest)
             reserved = sum(
-                (
-                    Decimal(row[0])
-                    for row in self.connection.execute("SELECT amount FROM reservations")
-                ),
+                (Decimal(row[0]) for row in connection.execute("SELECT amount FROM reservations")),
                 Decimal("0"),
             )
             if reserved + intent.amount > available:
-                self.connection.execute("ROLLBACK")
+                connection.execute("ROLLBACK")
                 return False
-            self.connection.execute(
-                "INSERT INTO reservations(key,intent_id,amount) VALUES(?,?,?)",
-                (idempotency_key, intent.intent_id, str(intent.amount)),
-            )
-            self.connection.execute("COMMIT")
+            try:
+                connection.execute(
+                    "INSERT INTO reservations(key,intent_id,amount,intent_sha256) VALUES(?,?,?,?)",
+                    (idempotency_key, intent.intent_id, str(intent.amount), digest),
+                )
+            except sqlite3.IntegrityError:
+                connection.execute("ROLLBACK")
+                return False
+            connection.execute("COMMIT")
             return True
-        except sqlite3.IntegrityError:
-            self.connection.execute("ROLLBACK")
-            return False
+
+    def release(self, idempotency_key: str, intent_id: str) -> bool:
+        """Release only the reservation owned by the specified intent."""
+        with self._lock:
+            return self._release(idempotency_key, intent_id)
+
+    def _release(self, idempotency_key: str, intent_id: str) -> bool:
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "DELETE FROM reservations WHERE key=? AND intent_id=?", (idempotency_key, intent_id)
+            )
+            connection.execute("COMMIT")
+            return cursor.rowcount == 1
+
+    def close(self) -> None:
+        """Close the shared in-memory database anchor, if present."""
+        with self._lock:
+            if self._anchor is not None:
+                self._anchor.close()
+                self._anchor = None
 
 
 def fixture_execute(
