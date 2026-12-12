@@ -26,22 +26,33 @@
   },
   "additionalProperties": false,
   "properties": {
-    "applied_revision": {
-      "anyOf": [
-        {
-          "minimum": 1,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Applied Revision"
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
     },
     "asset_id": {
       "minLength": 1,
       "title": "Asset Id",
+      "type": "string"
+    },
+    "source_revision": {
+      "minimum": 1,
+      "title": "Source Revision",
+      "type": "integer"
+    },
+    "target_state": {
+      "$ref": "#/$defs/CryptoMigrationState"
+    },
+    "rationale": {
+      "maxLength": 2000,
+      "minLength": 10,
+      "title": "Rationale",
       "type": "string"
     },
     "evidence_refs": {
@@ -52,15 +63,9 @@
       "title": "Evidence Refs",
       "type": "array"
     },
-    "rationale": {
-      "maxLength": 2000,
-      "minLength": 10,
-      "title": "Rationale",
-      "type": "string"
-    },
-    "request_id": {
+    "requested_by": {
       "minLength": 1,
-      "title": "Request Id",
+      "title": "Requested By",
       "type": "string"
     },
     "requested_at": {
@@ -68,12 +73,11 @@
       "title": "Requested At",
       "type": "string"
     },
-    "requested_by": {
-      "minLength": 1,
-      "title": "Requested By",
-      "type": "string"
+    "status": {
+      "$ref": "#/$defs/CryptoMigrationRequestStatus",
+      "default": "PENDING"
     },
-    "review_reason": {
+    "reviewed_by": {
       "anyOf": [
         {
           "type": "string"
@@ -83,7 +87,7 @@
         }
       ],
       "default": null,
-      "title": "Review Reason"
+      "title": "Reviewed By"
     },
     "reviewed_at": {
       "anyOf": [
@@ -98,7 +102,7 @@
       "default": null,
       "title": "Reviewed At"
     },
-    "reviewed_by": {
+    "review_reason": {
       "anyOf": [
         {
           "type": "string"
@@ -108,24 +112,20 @@
         }
       ],
       "default": null,
-      "title": "Reviewed By"
+      "title": "Review Reason"
     },
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
-    },
-    "source_revision": {
-      "minimum": 1,
-      "title": "Source Revision",
-      "type": "integer"
-    },
-    "status": {
-      "$ref": "#/$defs/CryptoMigrationRequestStatus",
-      "default": "PENDING"
-    },
-    "target_state": {
-      "$ref": "#/$defs/CryptoMigrationState"
+    "applied_revision": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applied Revision"
     }
   },
   "required": [

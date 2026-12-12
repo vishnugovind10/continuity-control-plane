@@ -166,6 +166,7 @@ class CryptoInventoryRecord(StrictModel):
     asset_id: str = Field(min_length=1)
     component: str = Field(min_length=1)
     owner: str = Field(min_length=1)
+    owner_principal_id: str | None = Field(default=None, min_length=1)
     environment: str = Field(min_length=1)
     purpose: str = Field(min_length=1)
     algorithm_identifier: str = Field(min_length=1)
@@ -247,6 +248,46 @@ class CryptoMigrationRequestRecord(StrictModel):
 
 class CryptoMigrationReviewRequest(StrictModel):
     decision: Literal["APPROVE", "REJECT"]
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+class CryptoOwnershipRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPLIED = "APPLIED"
+    DECLINED = "DECLINED"
+    STALE = "STALE"
+
+
+class CryptoOwnershipRequestSubmission(StrictModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=1)
+    proposed_owner: str = Field(min_length=1)
+    proposed_owner_principal_id: str = Field(min_length=1)
+    rationale: str = Field(min_length=10, max_length=2000)
+    evidence_refs: tuple[str, ...] = Field(min_length=1)
+
+
+class CryptoOwnershipRequestRecord(StrictModel):
+    request_id: str = Field(min_length=1)
+    asset_id: str = Field(min_length=1)
+    source_revision: int = Field(ge=1)
+    previous_owner: str = Field(min_length=1)
+    previous_owner_principal_id: str = Field(min_length=1)
+    proposed_owner: str = Field(min_length=1)
+    proposed_owner_principal_id: str = Field(min_length=1)
+    rationale: str = Field(min_length=10, max_length=2000)
+    evidence_refs: tuple[str, ...] = Field(min_length=1)
+    requested_by: str = Field(min_length=1)
+    requested_at: datetime
+    status: CryptoOwnershipRequestStatus = CryptoOwnershipRequestStatus.PENDING
+    responded_by: str | None = None
+    responded_at: datetime | None = None
+    response_reason: str | None = None
+    applied_revision: int | None = Field(default=None, ge=1)
+
+
+class CryptoOwnershipResponseRequest(StrictModel):
+    decision: Literal["ACCEPT", "DECLINE"]
     reason: str = Field(min_length=10, max_length=2000)
 
 

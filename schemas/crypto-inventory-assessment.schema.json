@@ -3,8 +3,17 @@
     "CryptoInventoryFinding": {
       "additionalProperties": false,
       "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
         "asset_id": {
           "title": "Asset Id",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
           "type": "string"
         },
         "reason_codes": {
@@ -13,15 +22,6 @@
           },
           "title": "Reason Codes",
           "type": "array"
-        },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
-        },
-        "status": {
-          "title": "Status",
-          "type": "string"
         }
       },
       "required": [
@@ -35,13 +35,22 @@
   },
   "additionalProperties": false,
   "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "assessment_id": {
+      "title": "Assessment Id",
+      "type": "string"
+    },
     "assessed_at": {
       "format": "date-time",
       "title": "Assessed At",
       "type": "string"
     },
-    "assessment_id": {
-      "title": "Assessment Id",
+    "status": {
+      "title": "Status",
       "type": "string"
     },
     "findings": {
@@ -51,11 +60,6 @@
       "title": "Findings",
       "type": "array"
     },
-    "note": {
-      "default": "Inventory completeness only; this does not validate algorithms, cryptographic strength, deployment state, or PQC compliance.",
-      "title": "Note",
-      "type": "string"
-    },
     "reason_codes": {
       "items": {
         "type": "string"
@@ -63,13 +67,9 @@
       "title": "Reason Codes",
       "type": "array"
     },
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
-    },
-    "status": {
-      "title": "Status",
+    "note": {
+      "default": "Inventory completeness only; this does not validate algorithms, cryptographic strength, deployment state, or PQC compliance.",
+      "title": "Note",
       "type": "string"
     }
   },

@@ -4,9 +4,9 @@
       "additionalProperties": false,
       "description": "Operator supplied metadata; never store private key material here.",
       "properties": {
-        "algorithm_identifier": {
-          "minLength": 1,
-          "title": "Algorithm Identifier",
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
           "type": "string"
         },
         "asset_id": {
@@ -19,31 +19,43 @@
           "title": "Component",
           "type": "string"
         },
-        "dependencies": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Dependencies",
-          "type": "array"
-        },
-        "discovered_at": {
-          "format": "date-time",
-          "title": "Discovered At",
+        "owner": {
+          "minLength": 1,
+          "title": "Owner",
           "type": "string"
+        },
+        "owner_principal_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Principal Id"
         },
         "environment": {
           "minLength": 1,
           "title": "Environment",
           "type": "string"
         },
-        "evidence_refs": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Evidence Refs",
-          "type": "array"
+        "purpose": {
+          "minLength": 1,
+          "title": "Purpose",
+          "type": "string"
+        },
+        "algorithm_identifier": {
+          "minLength": 1,
+          "title": "Algorithm Identifier",
+          "type": "string"
+        },
+        "primitive": {
+          "minLength": 1,
+          "title": "Primitive",
+          "type": "string"
         },
         "key_reference": {
           "anyOf": [
@@ -59,38 +71,31 @@
           "default": null,
           "title": "Key Reference"
         },
-        "last_verified_at": {
-          "format": "date-time",
-          "title": "Last Verified At",
-          "type": "string"
-        },
-        "migration_state": {
-          "$ref": "#/$defs/CryptoMigrationState",
-          "default": "DISCOVERED"
-        },
-        "owner": {
-          "minLength": 1,
-          "title": "Owner",
-          "type": "string"
-        },
-        "primitive": {
-          "minLength": 1,
-          "title": "Primitive",
-          "type": "string"
-        },
         "provider": {
           "minLength": 1,
           "title": "Provider",
           "type": "string"
         },
-        "purpose": {
-          "minLength": 1,
-          "title": "Purpose",
+        "dependencies": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "array"
+        },
+        "migration_state": {
+          "$ref": "#/$defs/CryptoMigrationState",
+          "default": "DISCOVERED"
+        },
+        "discovered_at": {
+          "format": "date-time",
+          "title": "Discovered At",
           "type": "string"
         },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
+        "last_verified_at": {
+          "format": "date-time",
+          "title": "Last Verified At",
           "type": "string"
         },
         "target_algorithm": {
@@ -117,6 +122,14 @@
           ],
           "default": null,
           "title": "Target Date"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
         }
       },
       "required": [
@@ -149,12 +162,10 @@
   },
   "additionalProperties": false,
   "properties": {
-    "max_verification_age_days": {
-      "default": 90,
-      "maximum": 3650,
-      "minimum": 1,
-      "title": "Max Verification Age Days",
-      "type": "integer"
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
     },
     "records": {
       "default": [],
@@ -164,10 +175,12 @@
       "title": "Records",
       "type": "array"
     },
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
+    "max_verification_age_days": {
+      "default": 90,
+      "maximum": 3650,
+      "minimum": 1,
+      "title": "Max Verification Age Days",
+      "type": "integer"
     }
   },
   "title": "CryptoInventoryAssessmentRequest",

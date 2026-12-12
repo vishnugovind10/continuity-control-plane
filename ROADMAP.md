@@ -14,7 +14,7 @@ Implemented: authenticated FastAPI reference boundary with per-token scopes, fai
 
 Implemented: operator-supplied cryptographic inventory and migration records with freshness, dependency-reference and cycle, evidence, and overdue-target checks; the API persists versioned snapshots with revision conflicts and application-level history attributed to local token IDs. Consequential state transitions use revision-bound, second-credential approval and stale approvals are invalidated when inventory changes. This does not scan systems or validate algorithm strength. See `examples/crypto-inventory.json` and `continuity assess-crypto-inventory`.
 
-1. Add inventory ownership workflows and externally verified discovery adapters.
+Implemented: revision-bound inventory ownership handoffs. The recorded current owner proposes a transfer; the proposed owner credential must accept or decline. Changes to inventory stale pending handoffs. This is attributed to configured token IDs, not verified identities. Next: externally verified discovery adapters.
 
 ## Out of scope for the first release
 

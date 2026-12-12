@@ -16,6 +16,8 @@ from continuity.models import (
     CryptoMigrationRequestRecord,
     CryptoMigrationRequestStatus,
     CryptoMigrationState,
+    CryptoOwnershipRequestRecord,
+    CryptoOwnershipRequestStatus,
     Decision,
     ExecutionRecord,
     Intent,
@@ -143,6 +145,24 @@ class LifecycleStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS crypto_migration_request_order "
                 "ON crypto_migration_request_history(request_id, sequence)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_ownership_requests ("
+                "request_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, status TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS crypto_one_pending_ownership_per_asset "
+                "ON crypto_ownership_requests(asset_id) WHERE status='PENDING'"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_ownership_request_history ("
+                "sequence INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS crypto_ownership_request_order "
+                "ON crypto_ownership_request_history(request_id, sequence)"
             )
 
     @staticmethod
@@ -368,6 +388,265 @@ class LifecycleStore:
             CryptoMigrationRequestRecord.model_validate_json(row["record_json"]) for row in rows
         )
 
+    @staticmethod
+    def _save_crypto_ownership_request(
+        connection: sqlite3.Connection, request: CryptoOwnershipRequestRecord
+    ) -> None:
+        encoded = request.model_dump_json()
+        connection.execute(
+            "INSERT INTO crypto_ownership_requests(request_id,asset_id,status,record_json) "
+            "VALUES(?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET "
+            "status=excluded.status,record_json=excluded.record_json",
+            (request.request_id, request.asset_id, request.status.value, encoded),
+        )
+        connection.execute(
+            "INSERT INTO crypto_ownership_request_history(request_id,record_json) VALUES(?,?)",
+            (request.request_id, encoded),
+        )
+
+    @classmethod
+    def _stale_crypto_ownership_requests(
+        cls,
+        connection: sqlite3.Connection,
+        *,
+        asset_id: str,
+        source_revision: int,
+        stale_at: datetime,
+        except_request_id: str | None = None,
+    ) -> None:
+        rows = connection.execute(
+            "SELECT record_json FROM crypto_ownership_requests WHERE asset_id=? AND status=?",
+            (asset_id, CryptoOwnershipRequestStatus.PENDING.value),
+        ).fetchall()
+        for row in rows:
+            request = CryptoOwnershipRequestRecord.model_validate_json(row["record_json"])
+            if (
+                request.source_revision == source_revision
+                and request.request_id != except_request_id
+            ):
+                stale = request.model_copy(
+                    update={
+                        "status": CryptoOwnershipRequestStatus.STALE,
+                        "responded_at": stale_at,
+                        "response_reason": "Inventory revision changed before ownership acceptance",
+                    }
+                )
+                cls._save_crypto_ownership_request(connection, stale)
+
+    @_serialized
+    def submit_crypto_ownership_request(
+        self, request: CryptoOwnershipRequestRecord
+    ) -> CryptoOwnershipRequestRecord:
+        if request.status != CryptoOwnershipRequestStatus.PENDING:
+            raise ValueError("new ownership requests must be pending")
+        if request.requested_by != request.previous_owner_principal_id:
+            raise LifecycleConflict("CRYPTO_OWNERSHIP_REQUESTER_NOT_CURRENT_OWNER")
+        if request.proposed_owner_principal_id == request.previous_owner_principal_id:
+            raise LifecycleConflict("CRYPTO_OWNERSHIP_TARGET_MUST_DIFFER")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing_request = connection.execute(
+                "SELECT record_json FROM crypto_ownership_requests WHERE request_id=?",
+                (request.request_id,),
+            ).fetchone()
+            if existing_request:
+                saved = CryptoOwnershipRequestRecord.model_validate_json(
+                    existing_request["record_json"]
+                )
+                if (
+                    saved.asset_id,
+                    saved.source_revision,
+                    saved.previous_owner,
+                    saved.previous_owner_principal_id,
+                    saved.proposed_owner,
+                    saved.proposed_owner_principal_id,
+                    saved.rationale,
+                    saved.evidence_refs,
+                    saved.requested_by,
+                ) == (
+                    request.asset_id,
+                    request.source_revision,
+                    request.previous_owner,
+                    request.previous_owner_principal_id,
+                    request.proposed_owner,
+                    request.proposed_owner_principal_id,
+                    request.rationale,
+                    request.evidence_refs,
+                    request.requested_by,
+                ):
+                    connection.execute("COMMIT")
+                    return saved
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_REQUEST_ID_CONFLICT")
+            current = connection.execute(
+                "SELECT revision,snapshot_json FROM crypto_inventory_current WHERE asset_id=?",
+                (request.asset_id,),
+            ).fetchone()
+            if not current or int(current["revision"]) != request.source_revision:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+            record = CryptoInventorySnapshot.model_validate_json(current["snapshot_json"]).record
+            if (
+                record.owner != request.previous_owner
+                or record.owner_principal_id != request.previous_owner_principal_id
+            ):
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_SOURCE_MISMATCH")
+            try:
+                self._save_crypto_ownership_request(connection, request)
+            except sqlite3.IntegrityError as error:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_REQUEST_ALREADY_PENDING") from error
+            connection.execute("COMMIT")
+        return request
+
+    @_serialized
+    def respond_crypto_ownership_request(
+        self,
+        request_id: str,
+        *,
+        responder: str,
+        accept: bool,
+        reason: str,
+        responded_at: datetime,
+    ) -> tuple[CryptoOwnershipRequestRecord, CryptoInventorySnapshot | None]:
+        if not responder.strip() or not reason.strip() or responded_at.utcoffset() is None:
+            raise ValueError("responder, reason, and aware response time are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT record_json FROM crypto_ownership_requests WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if not row:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_REQUEST_NOT_FOUND")
+            request = CryptoOwnershipRequestRecord.model_validate_json(row["record_json"])
+            expected_status = (
+                CryptoOwnershipRequestStatus.APPLIED
+                if accept
+                else CryptoOwnershipRequestStatus.DECLINED
+            )
+            if request.status != CryptoOwnershipRequestStatus.PENDING:
+                if (
+                    request.status == expected_status
+                    and request.responded_by == responder
+                    and request.response_reason == reason
+                ):
+                    snapshot = None
+                    if request.applied_revision is not None:
+                        saved = connection.execute(
+                            "SELECT snapshot_json FROM crypto_inventory_history "
+                            "WHERE asset_id=? AND revision=?",
+                            (request.asset_id, request.applied_revision),
+                        ).fetchone()
+                        snapshot = (
+                            CryptoInventorySnapshot.model_validate_json(saved["snapshot_json"])
+                            if saved
+                            else None
+                        )
+                    connection.execute("COMMIT")
+                    return request, snapshot
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict(
+                    "CRYPTO_OWNERSHIP_REQUEST_STALE"
+                    if request.status == CryptoOwnershipRequestStatus.STALE
+                    else "CRYPTO_OWNERSHIP_REQUEST_NOT_PENDING"
+                )
+            if responder != request.proposed_owner_principal_id:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_RESPONDER_NOT_TARGET")
+            current = connection.execute(
+                "SELECT revision,snapshot_json FROM crypto_inventory_current WHERE asset_id=?",
+                (request.asset_id,),
+            ).fetchone()
+            if not current or int(current["revision"]) != request.source_revision:
+                stale = request.model_copy(
+                    update={
+                        "status": CryptoOwnershipRequestStatus.STALE,
+                        "responded_by": responder,
+                        "responded_at": responded_at,
+                        "response_reason": "Inventory revision changed before ownership response",
+                    }
+                )
+                self._save_crypto_ownership_request(connection, stale)
+                connection.execute("COMMIT")
+                raise LifecycleConflict("CRYPTO_OWNERSHIP_REQUEST_STALE")
+            if not accept:
+                declined = request.model_copy(
+                    update={
+                        "status": CryptoOwnershipRequestStatus.DECLINED,
+                        "responded_by": responder,
+                        "responded_at": responded_at,
+                        "response_reason": reason,
+                    }
+                )
+                self._save_crypto_ownership_request(connection, declined)
+                connection.execute("COMMIT")
+                return declined, None
+
+            current_snapshot = CryptoInventorySnapshot.model_validate_json(current["snapshot_json"])
+            updated_record = current_snapshot.record.model_copy(
+                update={
+                    "owner": request.proposed_owner,
+                    "owner_principal_id": request.proposed_owner_principal_id,
+                }
+            )
+            revision = int(current["revision"]) + 1
+            snapshot = CryptoInventorySnapshot(
+                record=updated_record,
+                revision=revision,
+                recorded_at=responded_at,
+                recorded_by=responder,
+            )
+            connection.execute(
+                "INSERT INTO crypto_inventory_history(asset_id,revision,snapshot_json) "
+                "VALUES(?,?,?)",
+                (request.asset_id, revision, snapshot.model_dump_json()),
+            )
+            connection.execute(
+                "UPDATE crypto_inventory_current SET revision=?,snapshot_json=? WHERE asset_id=?",
+                (revision, snapshot.model_dump_json(), request.asset_id),
+            )
+            applied = request.model_copy(
+                update={
+                    "status": CryptoOwnershipRequestStatus.APPLIED,
+                    "responded_by": responder,
+                    "responded_at": responded_at,
+                    "response_reason": reason,
+                    "applied_revision": revision,
+                }
+            )
+            self._save_crypto_ownership_request(connection, applied)
+            self._stale_crypto_ownership_requests(
+                connection,
+                asset_id=request.asset_id,
+                source_revision=request.source_revision,
+                stale_at=responded_at,
+                except_request_id=request.request_id,
+            )
+            self._stale_crypto_migration_requests(
+                connection,
+                asset_id=request.asset_id,
+                source_revision=request.source_revision,
+                stale_at=responded_at,
+            )
+            connection.execute("COMMIT")
+        return applied, snapshot
+
+    @_serialized
+    def crypto_ownership_requests(self, asset_id: str) -> tuple[CryptoOwnershipRequestRecord, ...]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT history.record_json FROM crypto_ownership_request_history AS history "
+                "JOIN crypto_ownership_requests AS request USING(request_id) "
+                "WHERE request.asset_id=? ORDER BY history.sequence",
+                (asset_id,),
+            ).fetchall()
+        return tuple(
+            CryptoOwnershipRequestRecord.model_validate_json(row["record_json"]) for row in rows
+        )
+
     @_serialized
     def write_crypto_inventory(
         self,
@@ -397,6 +676,17 @@ class LifecycleStore:
                 if expected_revision != int(current["revision"]):
                     connection.execute("ROLLBACK")
                     raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+                ownership_changed = (
+                    existing.record.owner != record.owner
+                    or existing.record.owner_principal_id != record.owner_principal_id
+                )
+                if ownership_changed and not (
+                    existing.record.owner == record.owner
+                    and existing.record.owner_principal_id is None
+                    and record.owner_principal_id == recorded_by
+                ):
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_OWNERSHIP_TRANSFER_REQUIRED")
                 if existing.record.migration_state != record.migration_state:
                     try:
                         validate_crypto_migration_transition(
@@ -448,6 +738,9 @@ class LifecycleStore:
                 if record.migration_state != CryptoMigrationState.DISCOVERED:
                     connection.execute("ROLLBACK")
                     raise LifecycleConflict("CRYPTO_INVENTORY_MUST_START_DISCOVERED")
+                if record.owner_principal_id and record.owner_principal_id != recorded_by:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_INITIAL_OWNER_MUST_BE_WRITER")
                 if approval_request_id:
                     connection.execute("ROLLBACK")
                     raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_INVALID")
@@ -479,6 +772,12 @@ class LifecycleStore:
                 )
                 self._save_crypto_migration_request(connection, applied)
             if current:
+                self._stale_crypto_ownership_requests(
+                    connection,
+                    asset_id=record.asset_id,
+                    source_revision=int(current["revision"]),
+                    stale_at=recorded_at,
+                )
                 self._stale_crypto_migration_requests(
                     connection,
                     asset_id=record.asset_id,

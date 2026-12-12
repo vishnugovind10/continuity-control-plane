@@ -30,9 +30,11 @@ receive explicit scopes, checked on every route:
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
-| `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history` |
+| `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history`, `GET /v1/crypto/inventory/{asset_id}/ownership-requests` |
 | `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}`, `POST /v1/crypto/inventory/{asset_id}/migration-requests` |
 | `crypto:approve` | `POST /v1/crypto/migration-requests/{request_id}/review` |
+| `crypto:ownership` | `POST /v1/crypto/inventory/{asset_id}/ownership-requests` |
+| `crypto:accept` | `POST /v1/crypto/ownership-requests/{request_id}/respond` |
 
 Missing or invalid credentials return `401`; a credential without the route's
 scope returns `403`; an idempotency or observation ID conflict returns `409`.
@@ -85,3 +87,8 @@ financial execution service. A production deployment must supply an
 institution-controlled authorization and snapshot service, managed secrets,
 transport security, request limits, audit identity, tenant boundaries and
 approved operational controls. No CORS origins are enabled by this app.
+
+
+## Accountable inventory ownership
+
+`owner` is the organization or team label; `owner_principal_id` is the configured credential ID accountable for the record. The current owner credential proposes a new owner label and target credential. Only that target can accept or decline. The request stores rationale and evidence references, binds to the current inventory revision, and becomes stale after any intervening update. Acceptance atomically changes the owner fields and creates a new revision. An unassigned record can be self-claimed by its existing owner label when the writer sets its own credential ID. These IDs identify configured tokens, not verified people; institutional identity and separation of duties require an identity provider.

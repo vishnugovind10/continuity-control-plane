@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "CryptoOwnershipRequestStatus": {
+      "enum": [
+        "PENDING",
+        "APPLIED",
+        "DECLINED",
+        "STALE"
+      ],
+      "title": "CryptoOwnershipRequestStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "asset_id": {
+      "minLength": 1,
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "source_revision": {
+      "minimum": 1,
+      "title": "Source Revision",
+      "type": "integer"
+    },
+    "previous_owner": {
+      "minLength": 1,
+      "title": "Previous Owner",
+      "type": "string"
+    },
+    "previous_owner_principal_id": {
+      "minLength": 1,
+      "title": "Previous Owner Principal Id",
+      "type": "string"
+    },
+    "proposed_owner": {
+      "minLength": 1,
+      "title": "Proposed Owner",
+      "type": "string"
+    },
+    "proposed_owner_principal_id": {
+      "minLength": 1,
+      "title": "Proposed Owner Principal Id",
+      "type": "string"
+    },
+    "rationale": {
+      "maxLength": 2000,
+      "minLength": 10,
+      "title": "Rationale",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "requested_by": {
+      "minLength": 1,
+      "title": "Requested By",
+      "type": "string"
+    },
+    "requested_at": {
+      "format": "date-time",
+      "title": "Requested At",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/CryptoOwnershipRequestStatus",
+      "default": "PENDING"
+    },
+    "responded_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Responded By"
+    },
+    "responded_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Responded At"
+    },
+    "response_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Response Reason"
+    },
+    "applied_revision": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Applied Revision"
+    }
+  },
+  "required": [
+    "request_id",
+    "asset_id",
+    "source_revision",
+    "previous_owner",
+    "previous_owner_principal_id",
+    "proposed_owner",
+    "proposed_owner_principal_id",
+    "rationale",
+    "evidence_refs",
+    "requested_by",
+    "requested_at"
+  ],
+  "title": "CryptoOwnershipRequestRecord",
+  "type": "object"
+}

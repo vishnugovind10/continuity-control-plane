@@ -24,6 +24,9 @@ from continuity.models import (
     CryptoMigrationRequestRecord,
     CryptoMigrationRequestSubmission,
     CryptoMigrationReviewRequest,
+    CryptoOwnershipRequestRecord,
+    CryptoOwnershipRequestSubmission,
+    CryptoOwnershipResponseRequest,
     Decision,
     EvidenceBundle,
     ExecutionReceipt,
@@ -52,6 +55,8 @@ API_SCOPES = frozenset(
         "crypto:read",
         "crypto:write",
         "crypto:approve",
+        "crypto:ownership",
+        "crypto:accept",
     }
 )
 
@@ -500,6 +505,86 @@ def create_app(
         if not history:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="asset requests not found"
+            )
+        return {
+            "asset_id": asset_id,
+            "history": [item.model_dump(mode="json") for item in history],
+        }
+
+    @api.post("/v1/crypto/inventory/{asset_id}/ownership-requests")
+    def request_crypto_ownership_transfer(
+        asset_id: str,
+        payload: CryptoOwnershipRequestSubmission,
+        principal: ApiPrincipal = Depends(require_principal("crypto:ownership")),
+    ) -> CryptoOwnershipRequestRecord:
+        snapshot = next(
+            (
+                item
+                for item in principal.service.store.crypto_inventory_records()
+                if item.record.asset_id == asset_id
+            ),
+            None,
+        )
+        if snapshot is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="asset not found")
+        if snapshot.revision != payload.expected_revision:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="CRYPTO_INVENTORY_REVISION_CONFLICT",
+            )
+        if snapshot.record.owner_principal_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="CRYPTO_CURRENT_OWNER_PRINCIPAL_UNASSIGNED",
+            )
+        try:
+            request_record = CryptoOwnershipRequestRecord(
+                request_id=payload.request_id,
+                asset_id=asset_id,
+                source_revision=payload.expected_revision,
+                previous_owner=snapshot.record.owner,
+                previous_owner_principal_id=snapshot.record.owner_principal_id,
+                proposed_owner=payload.proposed_owner,
+                proposed_owner_principal_id=payload.proposed_owner_principal_id,
+                rationale=payload.rationale,
+                evidence_refs=payload.evidence_refs,
+                requested_by=principal.credential_id,
+                requested_at=principal.service.clock(),
+            )
+            return principal.service.store.submit_crypto_ownership_request(request_record)
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+    @api.post("/v1/crypto/ownership-requests/{request_id}/respond")
+    def respond_crypto_ownership_transfer(
+        request_id: str,
+        payload: CryptoOwnershipResponseRequest,
+        principal: ApiPrincipal = Depends(require_principal("crypto:accept")),
+    ) -> dict[str, object]:
+        try:
+            request_record, snapshot = principal.service.store.respond_crypto_ownership_request(
+                request_id,
+                responder=principal.credential_id,
+                accept=payload.decision == "ACCEPT",
+                reason=payload.reason,
+                responded_at=principal.service.clock(),
+            )
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {
+            "request": request_record.model_dump(mode="json"),
+            "snapshot": snapshot.model_dump(mode="json") if snapshot else None,
+        }
+
+    @api.get("/v1/crypto/inventory/{asset_id}/ownership-requests")
+    def inspect_crypto_ownership_requests(
+        asset_id: str,
+        principal: ApiPrincipal = Depends(require_principal("crypto:read")),
+    ) -> dict[str, object]:
+        history = principal.service.store.crypto_ownership_requests(asset_id)
+        if not history:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="asset ownership requests not found"
             )
         return {
             "asset_id": asset_id,

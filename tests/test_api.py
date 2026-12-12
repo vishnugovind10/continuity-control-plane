@@ -430,9 +430,7 @@ def test_sensitive_crypto_migration_requires_a_second_credential(tmp_path) -> No
         )
         assert requested.status_code == 200
         request_id = requested.json()["request_id"]
-        review_queue = client.get(
-            f"{asset_path}/migration-requests", headers=reviewer_headers
-        )
+        review_queue = client.get(f"{asset_path}/migration-requests", headers=reviewer_headers)
         assert review_queue.status_code == 200
         assert review_queue.json()["history"][-1]["rationale"] == (
             "Completion evidence reviewed for the target profile."
@@ -462,7 +460,10 @@ def test_sensitive_crypto_migration_requires_a_second_credential(tmp_path) -> No
             headers=writer_headers,
         )
         assert conflicting_request_id.status_code == 409
-        changed_record = {**in_progress_record, "owner": "security-team"}
+        changed_record = {
+            **in_progress_record,
+            "purpose": "sign treasury operations under the current profile",
+        }
         changed = client.put(
             asset_path,
             json={"record": changed_record, "expected_revision": 3},
@@ -511,7 +512,10 @@ def test_sensitive_crypto_migration_requires_a_second_credential(tmp_path) -> No
         )
         assert approval_replay.status_code == 200
         assert approval_replay.json()["status"] == "APPROVED"
-        updated_after_approval = {**changed_record, "owner": "security-team-2"}
+        updated_after_approval = {
+            **changed_record,
+            "purpose": "sign treasury operations after evidence refresh",
+        }
         changed_again = client.put(
             asset_path,
             json={"record": updated_after_approval, "expected_revision": 4},
@@ -627,3 +631,138 @@ def test_sensitive_crypto_migration_requires_a_second_credential(tmp_path) -> No
         restored = client.get(f"{asset_path}/migration-requests", headers=writer_headers)
         assert restored.status_code == 200
         assert [item["status"] for item in restored.json()["history"]][-1] == "REJECTED"
+
+
+def test_crypto_ownership_handoff_requires_current_owner_and_target_acceptance(tmp_path) -> None:
+    current_token = "ownership-current-token-with-more-than-32-characters"
+    target_token = "ownership-target-token-with-more-than-32-characters"
+    other_token = "ownership-other-token-with-more-than-32-characters"
+    credentials = {
+        "owner-alpha": ApiCredential(
+            current_token, frozenset({"crypto:read", "crypto:write", "crypto:ownership"})
+        ),
+        "owner-beta": ApiCredential(
+            target_token,
+            frozenset({"crypto:read", "crypto:write", "crypto:accept", "crypto:ownership"}),
+        ),
+        "owner-gamma": ApiCredential(other_token, frozenset({"crypto:accept", "crypto:ownership"})),
+    }
+    app, _ = _app(tmp_path, credentials=credentials)
+    asset_path = "/v1/crypto/inventory/key-manager-1"
+    record = {
+        "asset_id": "key-manager-1",
+        "component": "institutional key manager",
+        "owner": "digital-assets-operations",
+        "owner_principal_id": "owner-alpha",
+        "environment": "production",
+        "purpose": "manage signing keys",
+        "algorithm_identifier": "example-signature-algorithm",
+        "primitive": "digital-signature",
+        "provider": "institution-managed",
+        "dependencies": [],
+        "discovered_at": NOW.isoformat(),
+        "last_verified_at": NOW.isoformat(),
+        "evidence_refs": ["inventory-review-1"],
+    }
+    current_headers = _authorization(current_token)
+    target_headers = _authorization(target_token)
+    other_headers = _authorization(other_token)
+    with TestClient(app) as client:
+        created = client.put(asset_path, json={"record": record}, headers=current_headers)
+        assert created.status_code == 200
+        bypass = client.put(
+            asset_path,
+            json={
+                "record": {**record, "owner": "new-team", "owner_principal_id": "owner-beta"},
+                "expected_revision": 1,
+            },
+            headers=current_headers,
+        )
+        assert bypass.status_code == 409
+        assert bypass.json()["detail"] == "CRYPTO_OWNERSHIP_TRANSFER_REQUIRED"
+
+        payload = {
+            "request_id": "owner-handoff-1",
+            "expected_revision": 1,
+            "proposed_owner": "tokenization-operations",
+            "proposed_owner_principal_id": "owner-beta",
+            "rationale": "Accountability moves with the key-service support team.",
+            "evidence_refs": ["ownership-review-2026-1"],
+        }
+        wrong_requester = client.post(
+            f"{asset_path}/ownership-requests", json=payload, headers=other_headers
+        )
+        assert wrong_requester.status_code == 409
+        assert wrong_requester.json()["detail"] == "CRYPTO_OWNERSHIP_REQUESTER_NOT_CURRENT_OWNER"
+
+        requested = client.post(
+            f"{asset_path}/ownership-requests", json=payload, headers=current_headers
+        )
+        assert requested.status_code == 200
+        duplicate = client.post(
+            f"{asset_path}/ownership-requests", json=payload, headers=current_headers
+        )
+        assert duplicate.json()["status"] == "PENDING"
+        queue = client.get(f"{asset_path}/ownership-requests", headers=target_headers)
+        assert queue.status_code == 200
+        assert queue.json()["history"][-1]["previous_owner"] == "digital-assets-operations"
+
+        wrong_target = client.post(
+            "/v1/crypto/ownership-requests/owner-handoff-1/respond",
+            json={"decision": "ACCEPT", "reason": "I accept this ownership transfer."},
+            headers=other_headers,
+        )
+        assert wrong_target.status_code == 409
+        accepted = client.post(
+            "/v1/crypto/ownership-requests/owner-handoff-1/respond",
+            json={"decision": "ACCEPT", "reason": "I accept this ownership transfer."},
+            headers=target_headers,
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["request"]["status"] == "APPLIED"
+        assert accepted.json()["snapshot"]["revision"] == 2
+        assert accepted.json()["snapshot"]["record"]["owner_principal_id"] == "owner-beta"
+
+        replay = client.post(
+            "/v1/crypto/ownership-requests/owner-handoff-1/respond",
+            json={"decision": "ACCEPT", "reason": "I accept this ownership transfer."},
+            headers=target_headers,
+        )
+        assert replay.json()["request"]["status"] == "APPLIED"
+        assert replay.json()["snapshot"]["revision"] == 2
+
+        stale = client.post(
+            f"{asset_path}/ownership-requests",
+            json={
+                **payload,
+                "request_id": "owner-handoff-2",
+                "expected_revision": 2,
+                "proposed_owner": "security-operations",
+                "proposed_owner_principal_id": "owner-gamma",
+            },
+            headers=target_headers,
+        )
+        assert stale.status_code == 200
+        changed = client.put(
+            asset_path,
+            json={
+                "record": {**accepted.json()["snapshot"]["record"], "purpose": "updated scope"},
+                "expected_revision": 2,
+            },
+            headers=target_headers,
+        )
+        assert changed.status_code == 200
+        stale_acceptance = client.post(
+            "/v1/crypto/ownership-requests/owner-handoff-2/respond",
+            json={"decision": "ACCEPT", "reason": "I accept the new ownership transfer."},
+            headers=other_headers,
+        )
+        assert stale_acceptance.status_code == 409
+        assert stale_acceptance.json()["detail"] == "CRYPTO_OWNERSHIP_REQUEST_STALE"
+        history = client.get(f"{asset_path}/ownership-requests", headers=target_headers)
+        assert [item["status"] for item in history.json()["history"]] == [
+            "PENDING",
+            "APPLIED",
+            "PENDING",
+            "STALE",
+        ]

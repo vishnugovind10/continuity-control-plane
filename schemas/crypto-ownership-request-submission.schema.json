@@ -1,0 +1,55 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "expected_revision": {
+      "minimum": 1,
+      "title": "Expected Revision",
+      "type": "integer"
+    },
+    "proposed_owner": {
+      "minLength": 1,
+      "title": "Proposed Owner",
+      "type": "string"
+    },
+    "proposed_owner_principal_id": {
+      "minLength": 1,
+      "title": "Proposed Owner Principal Id",
+      "type": "string"
+    },
+    "rationale": {
+      "maxLength": 2000,
+      "minLength": 10,
+      "title": "Rationale",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "request_id",
+    "expected_revision",
+    "proposed_owner",
+    "proposed_owner_principal_id",
+    "rationale",
+    "evidence_refs"
+  ],
+  "title": "CryptoOwnershipRequestSubmission",
+  "type": "object"
+}
