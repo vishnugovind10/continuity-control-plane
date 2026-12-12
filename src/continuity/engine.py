@@ -29,6 +29,7 @@ from continuity.models import (
     DecisionKind,
     EvidenceBundle,
     ExecutionReceipt,
+    ExecutionStatus,
     InstitutionalLedgerEntry,
     Intent,
     Mandate,
@@ -553,11 +554,18 @@ def reconcile_ledger(
     reasons: set[str] = set()
     insufficient = False
     pending = False
+    partial = False
 
     if receipt is None:
         reasons.add("EXECUTION_RECEIPT_MISSING")
         insufficient = True
-    elif receipt.status != "CONFIRMED":
+    elif receipt.status == ExecutionStatus.PARTIAL:
+        if receipt.amount + selected_rules.amount_tolerance < intent.amount:
+            reasons.add("EXECUTION_PARTIAL")
+            partial = True
+        else:
+            reasons.add("EXECUTION_PARTIAL_STATUS_AMOUNT_CONFLICT")
+    elif receipt.status != ExecutionStatus.CONFIRMED:
         reasons.add("EXECUTION_NOT_CONFIRMED")
         insufficient = True
     if receipt is not None and receipt.intent_id != intent.intent_id:
@@ -570,7 +578,12 @@ def reconcile_ledger(
         receipt is not None
         and abs(receipt.amount - intent.amount) > selected_rules.amount_tolerance
     ):
-        reasons.add("EXECUTION_AMOUNT_MISMATCH")
+        is_reported_partial = (
+            receipt.status == ExecutionStatus.PARTIAL
+            and receipt.amount + selected_rules.amount_tolerance < intent.amount
+        )
+        if not is_reported_partial:
+            reasons.add("EXECUTION_AMOUNT_MISMATCH")
     if receipt is not None and selected_rules.require_finality and not receipt.network_finality:
         reasons.add("NETWORK_FINALITY_MISSING")
 
@@ -580,7 +593,14 @@ def reconcile_ledger(
     else:
         if ledger_entry.intent_id != intent.intent_id:
             reasons.add("INSTITUTIONAL_LEDGER_ENTRY_BINDING_MISMATCH")
-        if ledger_entry.status not in selected_rules.accepted_ledger_statuses:
+        is_partial_status = ledger_entry.status in {"PARTIAL", "PARTIALLY_SETTLED"}
+        if is_partial_status:
+            if ledger_entry.amount + selected_rules.amount_tolerance < intent.amount:
+                reasons.add("INSTITUTIONAL_SETTLEMENT_PARTIAL")
+                partial = True
+            else:
+                reasons.add("INSTITUTIONAL_PARTIAL_STATUS_AMOUNT_CONFLICT")
+        elif ledger_entry.status not in selected_rules.accepted_ledger_statuses:
             if ledger_entry.status in {"PENDING", "BOOKED", "POSTED"}:
                 reasons.add("INSTITUTIONAL_SETTLEMENT_PENDING")
                 pending = True
@@ -597,8 +617,24 @@ def reconcile_ledger(
             reasons.add("INSTITUTIONAL_LEDGER_BENEFICIARY_MISMATCH")
         if ledger_entry.asset != intent.asset:
             reasons.add("INSTITUTIONAL_LEDGER_ASSET_MISMATCH")
-        if abs(ledger_entry.amount - intent.amount) > selected_rules.amount_tolerance:
+        is_reported_partial = (
+            is_partial_status
+            and ledger_entry.amount + selected_rules.amount_tolerance < intent.amount
+        )
+        if (
+            abs(ledger_entry.amount - intent.amount) > selected_rules.amount_tolerance
+            and not is_reported_partial
+        ):
             reasons.add("INSTITUTIONAL_LEDGER_AMOUNT_MISMATCH")
+
+    if (
+        receipt is not None
+        and receipt.status == ExecutionStatus.PARTIAL
+        and ledger_entry is not None
+        and ledger_entry.status not in {"PENDING", "BOOKED", "POSTED"}
+        and abs(receipt.amount - ledger_entry.amount) > selected_rules.amount_tolerance
+    ):
+        reasons.add("EXECUTION_LEDGER_AMOUNT_MISMATCH")
 
     if not observations:
         reasons.add("INDEPENDENT_OBSERVATION_MISSING")
@@ -615,7 +651,11 @@ def reconcile_ledger(
             reasons.update(observation_reasons)
             insufficient = True
 
-    substantive_reasons = reasons - {"INSTITUTIONAL_SETTLEMENT_PENDING"}
+    substantive_reasons = reasons - {
+        "INSTITUTIONAL_SETTLEMENT_PENDING",
+        "EXECUTION_PARTIAL",
+        "INSTITUTIONAL_SETTLEMENT_PARTIAL",
+    }
     status = (
         "INSUFFICIENT_EVIDENCE"
         if insufficient
@@ -623,6 +663,8 @@ def reconcile_ledger(
         if substantive_reasons
         else "PENDING"
         if pending
+        else "PARTIALLY_MATCHED"
+        if partial
         else "MATCHED"
     )
     return Reconciliation(

@@ -519,6 +519,90 @@ def test_reconciliation_requires_a_source_attributed_settled_ledger_entry() -> N
     assert "INSTITUTIONAL_LEDGER_OBSERVATION_STALE" in stale.reason_codes
 
 
+def test_reconciliation_distinguishes_partial_execution_and_settlement() -> None:
+    intent, mandate = _base("partial-reconciliation")
+    full_receipt = fixture_execute(intent, "partial-reconciliation-full")
+    partial_receipt = full_receipt.model_copy(
+        update={"status": ExecutionStatus.PARTIAL, "amount": intent.amount / 2}
+    )
+    observation = Observation(
+        observation_id="partial-reconciliation-network",
+        source="network-observer",
+        subject=intent.domain,
+        status="FINALIZED",
+        observed_at=NOW,
+        provenance="independent fixture observation",
+    )
+
+    def ledger_entry(*, status: str, amount: Decimal, suffix: str):
+        return InstitutionalLedgerEntry(
+            ledger_entry_id=f"partial-ledger-{suffix}",
+            source="institutional-ledger-fixture",
+            intent_id=intent.intent_id,
+            status=status,
+            beneficiary=intent.beneficiary,
+            asset=intent.asset,
+            amount=amount,
+            observed_at=NOW,
+        )
+
+    partial_execution_entry = ledger_entry(
+        status="PARTIAL", amount=intent.amount / 2, suffix="execution"
+    )
+    partial_execution_match = reconcile_ledger(
+        intent,
+        partial_receipt,
+        partial_execution_entry,
+        observations=(observation,),
+        now=NOW,
+    )
+    assert partial_execution_match.status == "PARTIALLY_MATCHED"
+    assert "EXECUTION_PARTIAL" in partial_execution_match.reason_codes
+    assert not partial_execution_match.institutional_settlement
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5a" * 32))
+    decision = evaluate(intent, mandate, now=NOW, observation_fresh=True)
+    bundle = create_evidence(
+        intent,
+        mandate,
+        decision,
+        signing_key,
+        execution=partial_receipt,
+        observations=(observation,),
+        reconciliation=partial_execution_match,
+        ledger_entry=partial_execution_entry,
+    )
+    assert verify_evidence(bundle) == (True, "VERIFIED_INTEGRITY")
+
+    partial_settlement = reconcile_ledger(
+        intent,
+        full_receipt,
+        ledger_entry(status="PARTIAL", amount=intent.amount / 2, suffix="settlement"),
+        observations=(observation,),
+        now=NOW,
+    )
+    assert partial_settlement.status == "PARTIALLY_MATCHED"
+    assert "INSTITUTIONAL_SETTLEMENT_PARTIAL" in partial_settlement.reason_codes
+    assert not partial_settlement.institutional_settlement
+
+    divergent_amounts = reconcile_ledger(
+        intent,
+        partial_receipt,
+        ledger_entry(status="PARTIAL", amount=intent.amount / 3, suffix="divergent"),
+        observations=(observation,),
+        now=NOW,
+    )
+    assert divergent_amounts.status == "MISMATCHED"
+    assert "EXECUTION_LEDGER_AMOUNT_MISMATCH" in divergent_amounts.reason_codes
+
+    missing_observation = reconcile_ledger(
+        intent,
+        partial_receipt,
+        ledger_entry(status="PARTIAL", amount=intent.amount / 2, suffix="no-observation"),
+        now=NOW,
+    )
+    assert missing_observation.status == "INSUFFICIENT_EVIDENCE"
+
+
 def test_reconcile_from_ledger_uses_reader_interface() -> None:
     intent, _ = _base("ledger-reader")
     receipt = fixture_execute(intent, "ledger-reader-key")

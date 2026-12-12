@@ -25,8 +25,13 @@ age, 30 seconds of future skew and one observation source.
 network finality, a source-attributed institutional ledger entry with an
 accepted settlement status, matching beneficiary/asset/amount, and fresh
 observations meeting the configured distinct-source count. Missing, stale or
-clock-skewed evidence cannot match. Pending ledger status remains `PENDING`;
-conflicts and economic divergence remain explicit failures.
+clock-skewed evidence cannot match. Pending ledger status remains `PENDING`.
+An explicitly `PARTIAL` execution receipt or `PARTIAL`/`PARTIALLY_SETTLED`
+ledger entry with an amount below the authorized amount can produce
+`PARTIALLY_MATCHED` when its required evidence is fresh and the partial receipt
+amount agrees with the ledger amount within configured tolerance. Status/amount
+conflicts and diverging partial amounts remain `MISMATCHED`; partial outcomes
+never set `institutional_settlement` true.
 
 Evidence bundles include the full ledger entry in their signed claims. The
 standalone verifier reruns reconciliation from the signed intent, receipt,

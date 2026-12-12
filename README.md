@@ -27,6 +27,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Adapter conformance behavior for stable idempotent replay, key reuse conflict and partial or mismatched receipts retained as unresolved evidence.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
+- Reconciliation distinguishes `MATCHED`, `PARTIALLY_MATCHED`, `MISMATCHED`, `PENDING` and `INSUFFICIENT_EVIDENCE`; partial amounts are cross-checked and never count as institutional settlement.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
 - A scope-checked FastAPI reference service with credential-bound tenant stores for evaluation, fixture execution, observations, state inspection, reconciliation, evidence verification, and governed crypto inventory changes.
 - An OIDC JWT access-token verification option using issuer-pinned JWKS, audience and expiry checks, scope enforcement, and identity-provider tenant claims.

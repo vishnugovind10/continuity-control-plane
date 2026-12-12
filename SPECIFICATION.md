@@ -59,7 +59,7 @@ Allowed migration transitions are:
 
 ## Reconciliation statuses
 
-`MATCHED`, `MISMATCHED`, `PARTIALLY_MATCHED`, `PENDING`, `INSUFFICIENT_EVIDENCE` and `MANUAL_REVIEW_REQUIRED` are contract values. The current engine exercises matched, mismatched, pending and insufficient-evidence paths. Status never overwrites known network finality when institutional state differs.
+`MATCHED`, `MISMATCHED`, `PARTIALLY_MATCHED`, `PENDING`, `INSUFFICIENT_EVIDENCE` and `MANUAL_REVIEW_REQUIRED` are contract values. The current engine exercises matched, mismatched, partial, pending and insufficient-evidence paths. Status never overwrites known network finality when institutional state differs.
 
 A `MATCHED` result requires a source-attributed, versioned institutional ledger entry with an accepted settlement status, an execution receipt bound to the authorized intent, required network finality and fresh observations meeting the configured distinct-source count. `Reconciliation` schema version 2.0 records the exact rules and evaluation time. The evidence verifier recomputes the result from these signed inputs. See [Ledger interface and reconciliation](docs/implementation/RECONCILIATION.md). This verifies internal consistency only; it does not authenticate a ledger provider or establish source truth.
 
