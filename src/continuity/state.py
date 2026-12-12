@@ -253,6 +253,34 @@ class LifecycleStore:
         return expected_head_hash is None or actual_head == expected_head_hash
 
     @_serialized
+    def audit_checkpoint(self) -> dict[str, object]:
+        """Return a consistent, verified snapshot of both externally anchorable chain heads."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
+            lifecycle_valid = self._verify_event_hashes(connection)
+            reconciliation_valid = self._verify_reconciliation_hashes(connection)
+            lifecycle = connection.execute(
+                "SELECT sequence,event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            reconciliation = connection.execute(
+                "SELECT sequence,record_hash FROM reconciliation_history "
+                "ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            connection.execute("COMMIT")
+        return {
+            "lifecycle": {
+                "sequence": int(lifecycle["sequence"]) if lifecycle else 0,
+                "head_hash": lifecycle["event_hash"] if lifecycle else "0" * 64,
+                "valid": lifecycle_valid,
+            },
+            "reconciliation": {
+                "sequence": int(reconciliation["sequence"]) if reconciliation else 0,
+                "head_hash": reconciliation["record_hash"] if reconciliation else "0" * 64,
+                "valid": reconciliation_valid,
+            },
+        }
+
+    @_serialized
     def backup_to(self, destination: str | Path) -> dict[str, str]:
         """Write a consistent, new SQLite snapshot and verify its integrity chains."""
         if self._uri:

@@ -1063,6 +1063,24 @@ def create_app(
     ) -> dict[str, list[str]]:
         return {"scenarios": list(SCENARIOS)}
 
+    @api.get("/v1/audit/checkpoint")
+    def audit_checkpoint(
+        service: ApiService = Depends(require_scope("audit:anchor")),
+    ) -> dict[str, object]:
+        checkpoint = service.store.audit_checkpoint()
+        if not checkpoint["lifecycle"]["valid"] or not checkpoint["reconciliation"]["valid"]:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="audit chains failed integrity verification",
+            )
+        return {
+            "version": "continuity.audit-checkpoint.v1",
+            "tenant_id": service.identity.tenant_id if service.identity else "default",
+            "requested_by": service.actor_id or "unknown",
+            "captured_at": service.clock().isoformat(),
+            **checkpoint,
+        }
+
     @api.post("/v1/intents/evaluate")
     def evaluate_intent(
         payload: IntentRequest,

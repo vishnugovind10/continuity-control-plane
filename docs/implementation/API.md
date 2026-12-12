@@ -142,6 +142,7 @@ receive explicit scopes, checked on every route:
 | `reconcile` | `POST /v1/reconciliations` |
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
+| `audit:anchor` | `GET /v1/audit/checkpoint` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
 | `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history`, `GET /v1/crypto/inventory/{asset_id}/ownership-requests`, `GET /v1/crypto/inventory/{asset_id}/discovery-attestations` |
 | `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}`, `POST /v1/crypto/inventory/{asset_id}/migration-requests` |
@@ -156,6 +157,16 @@ Each configured credential has a fixed `tenant_id` (default `default`). The API
 selects a separate SQLite database for each tenant before routing any request;
 clients cannot choose or override the tenant in a request. OpenAPI documentation
 is available at `/docs` and `/openapi.json`.
+
+`GET /v1/audit/checkpoint` requires the dedicated `audit:anchor` scope. It
+returns the authenticated tenant, requesting principal, capture time, sequence
+and current head hash for both the lifecycle and reconciliation chains. Both
+chains are verified against a consistent SQLite read snapshot before a
+checkpoint is returned; integrity failure returns `503`. An independent
+institutional job should retain each checkpoint outside the API host and
+database, then supply those head hashes to `verify-state` during backup checks
+and restore drills. The endpoint exposes no lifecycle or reconciliation
+records, and does not itself store or sign an external anchor.
 
 Before evaluation or execution, the API binds each `intent_id` to the first
 canonical intent payload received. Retrying the same payload is allowed; reuse

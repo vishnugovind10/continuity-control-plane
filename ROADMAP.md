@@ -42,6 +42,8 @@ Implemented: `continuity backup-state` creates a consistent SQLite snapshot, ver
 
 Implemented: `continuity verify-state` checks a backup or restored SQLite file read-only, recomputes both chains, and optionally compares their heads with independently anchored hashes. It does not migrate the file or execute restore/promotion steps.
 
+Implemented: authenticated `GET /v1/audit/checkpoint` returns a consistent, verified lifecycle and reconciliation chain checkpoint for the caller's tenant. It requires the dedicated `audit:anchor` scope and exposes only the sequences and hashes needed by an institution-operated external anchoring job. It does not store the anchor or provide an external anchor service.
+
 Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
 
 ## Next implementation priorities

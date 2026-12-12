@@ -36,6 +36,11 @@ in the named `api-data` volume. `docker compose down` retains this volume;
 `docker compose down --volumes` removes it and permanently deletes its data.
 Back up the volume and separately retain the reconciliation and lifecycle head
 hashes outside the database if you need to detect tail truncation.
+For a running API, give the institution's anchoring job a credential with the
+dedicated `audit:anchor` scope and poll `GET /v1/audit/checkpoint` for each
+provisioned tenant. Retain the returned sequences, hashes and capture time in
+the institution's independently controlled audit store; do not write the
+anchor back into the API database.
 
 Use the SQLite online-backup command to create a checked snapshot inside the
 mounted volume:

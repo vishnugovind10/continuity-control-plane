@@ -63,6 +63,7 @@ FULL_SCOPES = frozenset(
         "reconcile",
         "evidence:read",
         "evidence:verify",
+        "audit:anchor",
         "crypto:assess",
         "crypto:read",
         "crypto:write",
@@ -703,6 +704,10 @@ def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
         assert client.get("/v1/decisions/missing").status_code == 401
         assert client.get("/v1/scenarios", headers=_authorization("x" * 40)).status_code == 401
         read_token = credentials["read-only"].token
+        checkpoint_response = client.get(
+            "/v1/audit/checkpoint", headers=_authorization(read_token)
+        )
+        assert checkpoint_response.status_code == 403
         assert (
             client.get("/v1/decisions/missing", headers=_authorization(read_token)).status_code
             == 404
@@ -1166,6 +1171,19 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         )
         assert reconciled.status_code == 200
         assert reconciled.json()["status"] == "MATCHED"
+        checkpoint = client.get("/v1/audit/checkpoint", headers=headers)
+        assert checkpoint.status_code == 200
+        assert checkpoint.json()["version"] == "continuity.audit-checkpoint.v1"
+        assert checkpoint.json()["tenant_id"] == "default"
+        assert checkpoint.json()["lifecycle"] == {
+            "sequence": 6,
+            "head_hash": checkpoint.json()["lifecycle"]["head_hash"],
+            "valid": True,
+        }
+        assert len(checkpoint.json()["lifecycle"]["head_hash"]) == 64
+        assert checkpoint.json()["reconciliation"]["sequence"] == 1
+        assert checkpoint.json()["reconciliation"]["valid"] is True
+        assert len(checkpoint.json()["reconciliation"]["head_hash"]) == 64
 
         evidence = client.get(
             "/v1/evidence/bundle-intent-institutional-asset-transfer", headers=headers
