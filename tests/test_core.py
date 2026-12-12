@@ -4,11 +4,13 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from continuity.engine import (
     FixtureAdapter,
     ReservationLedger,
+    assess_crypto_inventory,
     assess_observations,
     canonical_json,
     create_evidence,
@@ -26,6 +28,9 @@ from continuity.engine import (
 )
 from continuity.gateway import ExecutionGateway, OperationalSnapshot
 from continuity.models import (
+    CryptoInventoryAssessment,
+    CryptoInventoryAssessmentRequest,
+    CryptoInventoryRecord,
     CustomerProfile,
     Decision,
     DecisionKind,
@@ -43,6 +48,43 @@ from continuity.models import (
 )
 from continuity.scenarios import NOW, SCENARIOS, _base, run_scenario
 from continuity.state import LifecycleConflict, LifecycleStore
+
+
+def test_crypto_inventory_assessment_checks_record_completeness_not_algorithm_safety() -> None:
+    record = CryptoInventoryRecord(
+        asset_id="signing-service",
+        component="treasury signer",
+        owner="operations",
+        environment="production",
+        purpose="sign transaction requests",
+        algorithm_identifier="example-classical-signature",
+        primitive="signature",
+        provider="institution-managed",
+        dependencies=("key-service",),
+        migration_state="PLANNED",
+        discovered_at=NOW - timedelta(days=10),
+        last_verified_at=NOW - timedelta(days=1),
+        target_algorithm="institution-defined-target-profile",
+        target_date=NOW + timedelta(days=90),
+        evidence_refs=("change-record-123",),
+    )
+    request = CryptoInventoryAssessmentRequest(records=(record,))
+    assessment = assess_crypto_inventory(request, now=NOW)
+    assert assessment.status == "INCOMPLETE"
+    assert assessment.findings[0].reason_codes == ("DEPENDENCY_NOT_IN_INVENTORY",)
+    assert "does not validate algorithms" in assessment.note
+
+    complete_record = record.model_copy(update={"dependencies": ()})
+    assert (
+        assess_crypto_inventory(
+            CryptoInventoryAssessmentRequest(records=(complete_record,)), now=NOW
+        ).status
+        == "COMPLETE"
+    )
+    with pytest.raises(ValueError):
+        CryptoInventoryRecord.model_validate(
+            record.model_dump() | {"key_reference": "-----BEGIN PRIVATE KEY-----"}
+        )
 
 
 def test_all_scenarios_are_reproducible_and_evidence_verifies() -> None:
@@ -550,6 +592,9 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "evidence-bundle.schema.json": EvidenceBundle,
         "mandate-signature.schema.json": SignatureEnvelope,
         "customer-profile.schema.json": CustomerProfile,
+        "crypto-inventory-record.schema.json": CryptoInventoryRecord,
+        "crypto-inventory-assessment-request.schema.json": CryptoInventoryAssessmentRequest,
+        "crypto-inventory-assessment.schema.json": CryptoInventoryAssessment,
     }
     root = Path(__file__).parents[1] / "schemas"
     for filename, model in schemas.items():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from continuity.lifecycle import validate_transition as validate_transition
 from continuity.models import (
+    CryptoInventoryAssessment,
+    CryptoInventoryAssessmentRequest,
+    CryptoInventoryFinding,
+    CryptoMigrationState,
     Decision,
     DecisionKind,
     EvidenceBundle,
@@ -45,6 +50,63 @@ def intent_digest(intent: Intent) -> str:
 def retry_allowed(execution_status: str) -> bool:
     """Unknown and completed outcomes require reconciliation before any retry."""
     return execution_status in {"NOT_SUBMITTED", "FAILED"}
+
+
+def assess_crypto_inventory(
+    request: CryptoInventoryAssessmentRequest, *, now: datetime
+) -> CryptoInventoryAssessment:
+    """Check operator-supplied inventory freshness and dependency references only."""
+    if now.utcoffset() is None:
+        raise ValueError("now must be timezone aware")
+    records = request.records
+    identifiers = [record.asset_id for record in records]
+    counts = Counter(identifiers)
+    known = set(identifiers)
+    findings: list[CryptoInventoryFinding] = []
+    reasons: set[str] = set()
+    cutoff = now - timedelta(days=request.max_verification_age_days)
+    for record in records:
+        current: set[str] = set()
+        if counts[record.asset_id] > 1:
+            current.add("DUPLICATE_ASSET_ID")
+        if not record.evidence_refs:
+            current.add("INVENTORY_EVIDENCE_MISSING")
+        if record.discovered_at > now or record.last_verified_at < record.discovered_at:
+            current.add("INVENTORY_TIMESTAMP_INVALID")
+        if record.last_verified_at < cutoff or record.last_verified_at > now:
+            current.add("INVENTORY_VERIFICATION_STALE")
+        if record.target_date and record.target_date < now and record.migration_state not in {
+            CryptoMigrationState.MIGRATED,
+            CryptoMigrationState.ACCEPTED_RISK,
+            CryptoMigrationState.RETIRED,
+        }:
+            current.add("MIGRATION_TARGET_OVERDUE")
+        if record.migration_state in {
+            CryptoMigrationState.PLANNED,
+            CryptoMigrationState.IN_PROGRESS,
+        } and record.target_date is None:
+            current.add("MIGRATION_TARGET_DATE_MISSING")
+        if record.migration_state == CryptoMigrationState.MIGRATED and not record.target_algorithm:
+            current.add("MIGRATED_ALGORITHM_UNRECORDED")
+        if any(dependency not in known for dependency in record.dependencies):
+            current.add("DEPENDENCY_NOT_IN_INVENTORY")
+        reasons.update(current)
+        findings.append(
+            CryptoInventoryFinding(
+                asset_id=record.asset_id,
+                status="GAPS_FOUND" if current else "RECORDED",
+                reason_codes=tuple(sorted(current)),
+            )
+        )
+    if not records:
+        reasons.add("INVENTORY_EMPTY")
+    return CryptoInventoryAssessment(
+        assessment_id=f"crypto-inventory-{int(now.timestamp())}",
+        assessed_at=now,
+        status="INCOMPLETE" if reasons else "COMPLETE",
+        findings=tuple(findings),
+        reason_codes=tuple(sorted(reasons)),
+    )
 
 
 def sign_mandate(mandate: Mandate, private_key: Ed25519PrivateKey) -> SignatureEnvelope:

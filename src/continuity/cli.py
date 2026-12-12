@@ -7,8 +7,14 @@ from pathlib import Path
 
 import typer
 
-from continuity.engine import verify_evidence
-from continuity.models import CustomerProfile, EvidenceBundle, Intent, StateEvent
+from continuity.engine import assess_crypto_inventory, verify_evidence
+from continuity.models import (
+    CryptoInventoryAssessmentRequest,
+    CustomerProfile,
+    EvidenceBundle,
+    Intent,
+    StateEvent,
+)
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
 from continuity.state import LifecycleStore
 
@@ -69,6 +75,24 @@ def validate_profile(path: Path) -> None:
             }
         )
     )
+
+
+@app.command("assess-crypto-inventory")
+def assess_crypto(path: Path) -> None:
+    """Assess supplied inventory freshness and migration record completeness."""
+    from datetime import UTC, datetime
+
+    try:
+        request = CryptoInventoryAssessmentRequest.model_validate_json(
+            path.read_text(encoding="utf-8")
+        )
+        assessment = assess_crypto_inventory(request, now=datetime.now(UTC))
+    except Exception as error:
+        typer.echo(f"invalid crypto inventory: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(json.dumps(assessment.model_dump(mode="json"), indent=2, sort_keys=True))
+    if assessment.status != "COMPLETE":
+        raise typer.Exit(1)
 
 
 @app.command("verify-evidence")

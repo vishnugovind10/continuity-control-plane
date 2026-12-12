@@ -1,0 +1,39 @@
+{
+  "records": [
+    {
+      "asset_id": "treasury-signing-service",
+      "component": "treasury signing service",
+      "owner": "digital-assets-operations",
+      "environment": "production",
+      "purpose": "signing treasury transfer instructions",
+      "algorithm_identifier": "ECDSA-P256",
+      "primitive": "digital-signature",
+      "key_reference": "sha256:synthetic-key-fingerprint-001",
+      "provider": "institution-managed",
+      "dependencies": ["institutional-ca"],
+      "migration_state": "PLANNED",
+      "discovered_at": "2026-12-01T10:00:00Z",
+      "last_verified_at": "2026-12-10T10:00:00Z",
+      "target_algorithm": "institution-defined-hybrid-signature-profile",
+      "target_date": "2027-06-30T00:00:00Z",
+      "evidence_refs": ["synthetic-inventory-review-2026-12"]
+    },
+    {
+      "asset_id": "institutional-ca",
+      "component": "institutional certificate authority",
+      "owner": "identity-platform",
+      "environment": "production",
+      "purpose": "issue service identity certificates",
+      "algorithm_identifier": "RSA-3072",
+      "primitive": "certificate-signature",
+      "key_reference": "sha256:synthetic-key-fingerprint-002",
+      "provider": "institution-managed",
+      "dependencies": [],
+      "migration_state": "DISCOVERED",
+      "discovered_at": "2026-12-01T10:00:00Z",
+      "last_verified_at": "2026-12-10T10:00:00Z",
+      "evidence_refs": ["synthetic-inventory-review-2026-12"]
+    }
+  ],
+  "max_verification_age_days": 90
+}

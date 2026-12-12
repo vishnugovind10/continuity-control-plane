@@ -403,6 +403,10 @@ function App() {
                   "A modeled downgrade can be rejected when hybrid capability is required.",
                 ],
                 [
+                  "Crypto inventory records",
+                  "Operator-supplied algorithm, owner, provider, dependency and migration metadata; freshness and record gaps are assessed without claiming deployed PQC.",
+                ],
+                [
                   "Idempotent reservation",
                   "Atomic local SQLite balance reservation; it does not coordinate across institutions.",
                 ],

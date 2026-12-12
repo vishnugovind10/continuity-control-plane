@@ -150,6 +150,76 @@ class Observation(StrictModel):
     provenance: str = Field(min_length=1)
 
 
+class CryptoMigrationState(StrEnum):
+    DISCOVERED = "DISCOVERED"
+    PLANNED = "PLANNED"
+    IN_PROGRESS = "IN_PROGRESS"
+    MIGRATED = "MIGRATED"
+    ACCEPTED_RISK = "ACCEPTED_RISK"
+    RETIRED = "RETIRED"
+
+
+class CryptoInventoryRecord(StrictModel):
+    """Operator supplied metadata; never store private key material here."""
+
+    schema_version: str = "1.0"
+    asset_id: str = Field(min_length=1)
+    component: str = Field(min_length=1)
+    owner: str = Field(min_length=1)
+    environment: str = Field(min_length=1)
+    purpose: str = Field(min_length=1)
+    algorithm_identifier: str = Field(min_length=1)
+    primitive: str = Field(min_length=1)
+    key_reference: str | None = Field(
+        default=None,
+        max_length=256,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9:._/-]*$",
+    )
+    provider: str = Field(min_length=1)
+    dependencies: tuple[str, ...] = ()
+    migration_state: CryptoMigrationState = CryptoMigrationState.DISCOVERED
+    discovered_at: datetime
+    last_verified_at: datetime
+    target_algorithm: str | None = None
+    target_date: datetime | None = None
+    evidence_refs: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_migration_fields(self) -> CryptoInventoryRecord:
+        if self.asset_id in self.dependencies:
+            raise ValueError("crypto asset cannot depend on itself")
+        if self.migration_state in {
+            CryptoMigrationState.PLANNED,
+            CryptoMigrationState.IN_PROGRESS,
+        } and not self.target_algorithm:
+            raise ValueError("planned migrations require a target algorithm identifier")
+        return self
+
+
+class CryptoInventoryAssessmentRequest(StrictModel):
+    records: tuple[CryptoInventoryRecord, ...]
+    max_verification_age_days: int = Field(default=90, ge=1, le=3650)
+
+
+class CryptoInventoryFinding(StrictModel):
+    asset_id: str
+    status: str
+    reason_codes: tuple[str, ...]
+
+
+class CryptoInventoryAssessment(StrictModel):
+    schema_version: str = "1.0"
+    assessment_id: str
+    assessed_at: datetime
+    status: str
+    findings: tuple[CryptoInventoryFinding, ...]
+    reason_codes: tuple[str, ...]
+    note: str = (
+        "Inventory completeness only; this does not validate algorithms, cryptographic strength, "
+        "deployment state, or PQC compliance."
+    )
+
+
 class StateEvent(StrictModel):
     event_id: str
     intent_id: str

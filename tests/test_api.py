@@ -16,6 +16,7 @@ FULL_SCOPES = frozenset(
         "reconcile",
         "evidence:read",
         "evidence:verify",
+        "crypto:assess",
     }
 )
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
@@ -201,4 +202,46 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         restored = client.get(f"/v1/intents/{intent.intent_id}/state", headers=headers)
         assert restored.status_code == 200
         assert restored.json()["reservation_held"] is True
+
+
+def test_crypto_inventory_assessment_is_scoped_and_reports_completeness_only(tmp_path) -> None:
+    credentials = {
+        "inventory-reader": ApiCredential(
+            "inventory-reader-token-with-more-than-32-characters", frozenset({"crypto:assess"})
+        )
+    }
+    app, _ = _app(tmp_path, credentials=credentials)
+    payload = {
+        "records": [
+            {
+                "asset_id": "signing-gateway",
+                "component": "treasury signer",
+                "owner": "operations",
+                "environment": "production",
+                "purpose": "transaction signatures",
+                "algorithm_identifier": "ed25519",
+                "primitive": "signature",
+                "key_reference": "sha256:synthetic-fingerprint",
+                "provider": "internal",
+                "dependencies": ["key-service"],
+                "migration_state": "PLANNED",
+                "discovered_at": NOW.isoformat(),
+                "last_verified_at": NOW.isoformat(),
+                "target_algorithm": "institution-defined-target",
+                "target_date": "2025-12-01T00:00:00Z",
+                "evidence_refs": ["inventory-ticket-1"],
+            }
+        ]
+    }
+    token = credentials["inventory-reader"].token
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/crypto/inventory/assess", json=payload, headers=_authorization(token)
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "INCOMPLETE"
+        assert "DEPENDENCY_NOT_IN_INVENTORY" in body["reason_codes"]
+        assert "MIGRATION_TARGET_OVERDUE" in body["reason_codes"]
+        assert "does not validate algorithms" in body["note"]
 

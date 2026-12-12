@@ -1,0 +1,148 @@
+{
+  "$defs": {
+    "CryptoMigrationState": {
+      "enum": [
+        "DISCOVERED",
+        "PLANNED",
+        "IN_PROGRESS",
+        "MIGRATED",
+        "ACCEPTED_RISK",
+        "RETIRED"
+      ],
+      "title": "CryptoMigrationState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Operator supplied metadata; never store private key material here.",
+  "properties": {
+    "algorithm_identifier": {
+      "minLength": 1,
+      "title": "Algorithm Identifier",
+      "type": "string"
+    },
+    "asset_id": {
+      "minLength": 1,
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "component": {
+      "minLength": 1,
+      "title": "Component",
+      "type": "string"
+    },
+    "dependencies": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Dependencies",
+      "type": "array"
+    },
+    "discovered_at": {
+      "format": "date-time",
+      "title": "Discovered At",
+      "type": "string"
+    },
+    "environment": {
+      "minLength": 1,
+      "title": "Environment",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "key_reference": {
+      "anyOf": [
+        {
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/-]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Key Reference"
+    },
+    "last_verified_at": {
+      "format": "date-time",
+      "title": "Last Verified At",
+      "type": "string"
+    },
+    "migration_state": {
+      "$ref": "#/$defs/CryptoMigrationState",
+      "default": "DISCOVERED"
+    },
+    "owner": {
+      "minLength": 1,
+      "title": "Owner",
+      "type": "string"
+    },
+    "primitive": {
+      "minLength": 1,
+      "title": "Primitive",
+      "type": "string"
+    },
+    "provider": {
+      "minLength": 1,
+      "title": "Provider",
+      "type": "string"
+    },
+    "purpose": {
+      "minLength": 1,
+      "title": "Purpose",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "target_algorithm": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Algorithm"
+    },
+    "target_date": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Date"
+    }
+  },
+  "required": [
+    "asset_id",
+    "component",
+    "owner",
+    "environment",
+    "purpose",
+    "algorithm_identifier",
+    "primitive",
+    "provider",
+    "discovered_at",
+    "last_verified_at"
+  ],
+  "title": "CryptoInventoryRecord",
+  "type": "object"
+}

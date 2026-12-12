@@ -38,6 +38,10 @@ The exposure check is deterministic for the supplied snapshot. SQLite reservatio
 
 Adapters map provider-specific finality and execution semantics into the common contracts. They must preserve provider identity, idempotency scope, unknown outcome, timestamps, error categories and raw evidence references. A provider cannot independently establish its own correctness merely by returning a healthy response. Corroboration thresholds are policy inputs; this version's fixtures do not constitute real independent sources.
 
+## Cryptographic inventory boundary
+
+`CryptoInventoryRecord` is operator-supplied, versioned metadata for a cryptographic component, its owner, environment, purpose, algorithm identifier, provider, dependencies and migration state. It may include an opaque key reference but must never contain private key material. The deterministic assessment checks record freshness, duplicate IDs, missing evidence references, unresolved dependency IDs and overdue or incomplete migration targets. `COMPLETE` means those metadata checks found no gaps; it does not mean an algorithm is safe, a system was independently discovered, or PQC is deployed. See [crypto inventory example](examples/crypto-inventory.json).
+
 ## Reconciliation statuses
 
 `MATCHED`, `MISMATCHED`, `PARTIALLY_MATCHED`, `PENDING`, `INSUFFICIENT_EVIDENCE` and `MANUAL_REVIEW_REQUIRED` are contract values. The current engine exercises matched, mismatched, pending and insufficient-evidence paths. Status never overwrites known network finality when institutional state differs.

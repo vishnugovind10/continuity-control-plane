@@ -29,6 +29,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
 - A scope-checked FastAPI reference service for evaluation, fixture execution, observations, state inspection, reconciliation and evidence verification.
+- A versioned, operator-supplied cryptographic asset inventory contract and assessment for freshness, dependencies and migration record completeness.
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
@@ -86,6 +87,7 @@ continuity list-scenarios
 continuity run-scenario settlement-divergence
 continuity run-all --output-dir artifacts
 continuity verify-evidence artifacts/institutional-asset-transfer.json
+continuity assess-crypto-inventory examples/crypto-inventory.json
 continuity inspect-state <intent-id> --database continuity.sqlite3
 pytest
 ruff check .
@@ -135,6 +137,7 @@ The lifecycle log's ordering, duplicate-event, and transition semantics are docu
 The fixture gateway sequence and its persistence boundaries are documented in [Execution gateway](docs/implementation/EXECUTION_GATEWAY.md).
 The ledger adapter boundary and reconciliation semantics are documented in [Ledger reconciliation](docs/implementation/RECONCILIATION.md).
 API endpoints, token scopes and development security boundaries are documented in [Authenticated reference API](docs/implementation/API.md).
+The [cryptographic inventory example](examples/crypto-inventory.json) is checked for metadata completeness only; it does not inspect deployed cryptography or determine algorithm safety.
 
 ## Independently verifying evidence
 

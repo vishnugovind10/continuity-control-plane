@@ -16,9 +16,10 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
 
-from continuity.engine import reconcile_ledger, verify_evidence
+from continuity.engine import assess_crypto_inventory, reconcile_ledger, verify_evidence
 from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnapshot
 from continuity.models import (
+    CryptoInventoryAssessmentRequest,
     Decision,
     EvidenceBundle,
     ExecutionReceipt,
@@ -43,6 +44,7 @@ API_SCOPES = frozenset(
         "reconcile",
         "evidence:read",
         "evidence:verify",
+        "crypto:assess",
     }
 )
 
@@ -379,6 +381,13 @@ def create_app(
     ) -> dict[str, object]:
         valid, reason = verify_evidence(payload.evidence_bundle)
         return {"valid": valid, "reason": reason}
+
+    @api.post("/v1/crypto/inventory/assess")
+    def assess_crypto_records(
+        payload: CryptoInventoryAssessmentRequest,
+        service: ApiService = Depends(require_scope("crypto:assess")),
+    ):
+        return assess_crypto_inventory(payload, now=service.clock())
 
     return api
 

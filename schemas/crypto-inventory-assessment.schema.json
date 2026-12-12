@@ -1,0 +1,85 @@
+{
+  "$defs": {
+    "CryptoInventoryFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "status",
+        "reason_codes"
+      ],
+      "title": "CryptoInventoryFinding",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "assessed_at": {
+      "format": "date-time",
+      "title": "Assessed At",
+      "type": "string"
+    },
+    "assessment_id": {
+      "title": "Assessment Id",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/CryptoInventoryFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "note": {
+      "default": "Inventory completeness only; this does not validate algorithms, cryptographic strength, deployment state, or PQC compliance.",
+      "title": "Note",
+      "type": "string"
+    },
+    "reason_codes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reason Codes",
+      "type": "array"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "assessment_id",
+    "assessed_at",
+    "status",
+    "findings",
+    "reason_codes"
+  ],
+  "title": "CryptoInventoryAssessment",
+  "type": "object"
+}
