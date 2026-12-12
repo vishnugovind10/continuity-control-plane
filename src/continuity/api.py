@@ -110,11 +110,13 @@ class JwtAccessTokenAuthenticator:
     def from_config(
         cls, *, issuer: str, audience: str, jwks_uri: str, tenant_claim: str = "tenant_id"
     ) -> JwtAccessTokenAuthenticator:
-        if not issuer or urlparse(issuer).scheme != "https":
+        issuer_url = urlparse(issuer)
+        jwks_url = urlparse(jwks_uri)
+        if issuer_url.scheme != "https" or not issuer_url.netloc:
             raise ValueError("OIDC issuer must use HTTPS")
         if not audience.strip() or not tenant_claim.strip():
             raise ValueError("OIDC audience and tenant claim are required")
-        if urlparse(jwks_uri).scheme != "https":
+        if jwks_url.scheme != "https" or not jwks_url.netloc:
             raise ValueError("OIDC JWKS URI must use HTTPS")
         client = PyJWKClient(
             jwks_uri,
@@ -128,8 +130,12 @@ class JwtAccessTokenAuthenticator:
     def authenticate(self, token: str) -> ApiIdentity:
         try:
             header = jwt.get_unverified_header(token)
-            if header.get("alg") not in self.algorithms or not header.get("kid"):
-                raise InvalidTokenError("unsupported JWT algorithm or missing key ID")
+            if (
+                header.get("typ") != "at+jwt"
+                or header.get("alg") not in self.algorithms
+                or not header.get("kid")
+            ):
+                raise InvalidTokenError("unsupported JWT type, algorithm, or missing key ID")
             signing_key = self.jwks_client.get_signing_key_from_jwt(token)
             claims = jwt.decode(
                 token,
@@ -138,7 +144,7 @@ class JwtAccessTokenAuthenticator:
                 audience=self.audience,
                 issuer=self.issuer,
                 leeway=30,
-                options={"require": ["exp", "iss", "aud", "sub"]},
+                options={"require": ["exp", "iss", "aud", "sub", "iat", "jti", "client_id"]},
             )
         except PyJWKClientConnectionError as error:
             raise JwtKeyUnavailable from error
@@ -153,8 +159,12 @@ class JwtAccessTokenAuthenticator:
             or not isinstance(tenant_id, str)
             or not tenant_id.strip()
             or len(tenant_id) > 128
+            or not isinstance(claims.get("client_id"), str)
+            or not claims["client_id"].strip()
+            or not isinstance(claims.get("jti"), str)
+            or not claims["jti"].strip()
         ):
-            raise ValueError("required subject or tenant claim is missing")
+            raise ValueError("required subject, tenant, client, or token ID is missing")
         scope_claim = claims.get("scope", claims.get("scp", ""))
         if isinstance(scope_claim, str):
             scopes = frozenset(scope_claim.split())

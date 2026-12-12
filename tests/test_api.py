@@ -232,17 +232,19 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
             "iss": issuer,
             "aud": audience,
             "sub": "operator-a",
+            "client_id": "continuity-operator-console",
             "tenant_id": "institution-a",
             "scope": "crypto:read crypto:write",
             "iat": int(time()),
             "exp": int(time()) + 300,
+            "jti": "synthetic-token-id",
             **overrides,
         }
         return jwt.encode(
             claims,
             rsa_key,
             algorithm="RS256",
-            headers={"kid": "continuity-test-key", "typ": "at+jwt"},
+            headers={"kid": "continuity-test-key", "typ": overrides.get("typ", "at+jwt")},
         )
 
     app, _ = _app(tmp_path, credentials={}, jwt_authenticator=authenticator)
@@ -291,6 +293,16 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
                 headers=_authorization(access_token(aud="another-api")),
             )
             assert bad_audience.status_code == 401
+            wrong_token_type = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(typ="JWT")),
+            )
+            assert wrong_token_type.status_code == 401
+            missing_access_token_id = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(jti=None)),
+            )
+            assert missing_access_token_id.status_code == 401
             missing_tenant = client.get(
                 "/v1/crypto/inventory",
                 headers=_authorization(access_token(tenant_id=None)),

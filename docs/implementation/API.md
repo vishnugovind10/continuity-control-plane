@@ -32,15 +32,19 @@ $env:CONTINUITY_OIDC_TENANT_CLAIM = "tenant_id"
 ```
 
 The issuer and JWKS URL must use HTTPS. Continuity verifies signatures using
-the provider's JWKS and accepts `RS256` access tokens only. It requires `iss`,
-`aud`, `exp`, and `sub`; the configured tenant claim must be a nonempty string
-up to 128 characters. Permissions must be in a space-delimited `scope` claim or
+the provider's JWKS and accepts the RFC 9068 `at+jwt` type with `RS256` only.
+It requires `iss`, `aud`, `exp`, `iat`, `sub`, `client_id`, and `jti`; the
+configured tenant claim must be a nonempty string up to 128 characters.
+Permissions must be in a space-delimited `scope` claim or
 a string-array `scp` claim. The `sub` identifies the local actor and the tenant
 claim selects that tenant's SQLite partition. Invalid tokens return `401`,
 missing scopes return `403`, and an unavailable JWKS endpoint returns `503`.
 JWKS responses are cached for five minutes. Configure the identity provider to
 issue access tokens for this API audience and map its tenant and scope claims
 explicitly. Static-token and OIDC settings cannot be enabled together.
+The identity provider must issue tokens conforming to the
+[RFC 9068 JWT access-token profile](https://www.rfc-editor.org/rfc/rfc9068.html);
+ID tokens and generic signed JWTs are rejected.
 
 This verifies signed access tokens and enforces issuer, audience, expiry,
 scope, and tenant claims. Tenant database files remain a local application
