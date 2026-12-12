@@ -78,8 +78,15 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
     options: dict[str, object] = {}
     if name == "agentic-payment":
         permitted = evaluate(intent, mandate, now=NOW, observation_fresh=True)
-        intent = intent.model_copy(update={"intent_type": "payment", "amount": Decimal("25")})
-        options["institutional_limit"] = Decimal("20")
+        intent = intent.model_copy(
+            update={
+                "intent_type": "payment",
+                "amount": Decimal("25"),
+                "initiator": "agent-c",
+            }
+        )
+        mandate = mandate.model_copy(update={"subject": "agent-c"})
+        options.update(current_exposure=Decimal("50"), institutional_limit=Decimal("60"))
     elif name == "pqc-downgrade":
         options.update(require_hybrid=True, crypto_negotiated="CLASSICAL")
     elif name == "resource-action-authority":
@@ -209,13 +216,46 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
         "evidence_bundle": bundle.model_dump(mode="json"),
     }
     if name == "agentic-payment":
+        agent_exposures = (Decimal("0"), Decimal("25"), Decimal("50"))
+        agent_payments = []
+        for agent, exposure in zip(("agent-a", "agent-b", "agent-c"), agent_exposures, strict=True):
+            agent_intent = intent.model_copy(update={"initiator": agent})
+            agent_mandate = mandate.model_copy(update={"subject": agent})
+            agent_decision = evaluate(
+                agent_intent,
+                agent_mandate,
+                now=NOW,
+                current_exposure=exposure,
+                institutional_limit=Decimal("60"),
+                observation_fresh=True,
+            )
+            agent_payments.append(
+                {
+                    "agent": agent,
+                    "amount": str(agent_intent.amount),
+                    "exposure_before": str(exposure),
+                    "decision": agent_decision.outcome.value,
+                    "reason_codes": list(agent_decision.reason_codes),
+                }
+            )
         above_limit = evaluate(
-            intent.model_copy(update={"amount": Decimal("60")}), mandate, now=NOW
+            intent.model_copy(update={"amount": Decimal("60")}),
+            mandate,
+            now=NOW,
+            observation_fresh=True,
         )
         wrong_payee = evaluate(
-            intent.model_copy(update={"beneficiary": "unlisted-payee"}), mandate, now=NOW
+            intent.model_copy(update={"beneficiary": "unlisted-payee"}),
+            mandate,
+            now=NOW,
+            observation_fresh=True,
         )
-        revoked = evaluate(intent, mandate.model_copy(update={"revoked": True}), now=NOW)
+        revoked = evaluate(
+            intent,
+            mandate.model_copy(update={"revoked": True}),
+            now=NOW,
+            observation_fresh=True,
+        )
         try:
             delegate_mandate(
                 mandate,
@@ -235,6 +275,12 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
             escalation = str(error)
         result["adversarial_checks"] = {
             "permitted_payment": permitted.outcome.value,
+            "multi_agent_aggregate_exposure": {
+                "institutional_limit": "60",
+                "agent_payments": agent_payments,
+                "rejected_agent": "agent-c",
+                "reason_codes": list(decision.reason_codes),
+            },
             "above_mandate_limit": list(above_limit.reason_codes),
             "unapproved_counterparty": list(wrong_payee.reason_codes),
             "revoked_before_execution": list(revoked.reason_codes),

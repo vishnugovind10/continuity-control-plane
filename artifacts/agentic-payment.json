@@ -1,18 +1,47 @@
 {
   "adversarial_checks": {
     "above_mandate_limit": [
-      "TRANSACTION_LIMIT_EXCEEDED",
-      "CRITICAL_OBSERVATION_STALE"
+      "TRANSACTION_LIMIT_EXCEEDED"
     ],
     "delegation_escalation": "DELEGATION_PRIVILEGE_ESCALATION",
+    "multi_agent_aggregate_exposure": {
+      "agent_payments": [
+        {
+          "agent": "agent-a",
+          "amount": "25",
+          "decision": "GO",
+          "exposure_before": "0",
+          "reason_codes": []
+        },
+        {
+          "agent": "agent-b",
+          "amount": "25",
+          "decision": "GO",
+          "exposure_before": "25",
+          "reason_codes": []
+        },
+        {
+          "agent": "agent-c",
+          "amount": "25",
+          "decision": "NO_GO",
+          "exposure_before": "50",
+          "reason_codes": [
+            "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"
+          ]
+        }
+      ],
+      "institutional_limit": "60",
+      "reason_codes": [
+        "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"
+      ],
+      "rejected_agent": "agent-c"
+    },
     "permitted_payment": "GO",
     "revoked_before_execution": [
-      "MANDATE_REVOKED",
-      "CRITICAL_OBSERVATION_STALE"
+      "MANDATE_REVOKED"
     ],
     "unapproved_counterparty": [
-      "COUNTERPARTY_NOT_AUTHORIZED",
-      "CRITICAL_OBSERVATION_STALE"
+      "COUNTERPARTY_NOT_AUTHORIZED"
     ]
   },
   "assurance_outcome": "NO_GO",
@@ -23,12 +52,12 @@
   "evidence_bundle": {
     "bundle_id": "bundle-intent-agentic-payment",
     "claims": {
-      "authorised_intent_sha256": "c5db17960a078efdf35d01e745127e9850494fee421ed8ce163e7fc9138aef45",
+      "authorised_intent_sha256": "99b405bcf54074e6e996618eba82e461d9257e13d30a9a5073bbb505eb90d47b",
       "institutional_ledger_amount": null,
       "institutional_ledger_beneficiary": null,
       "institutional_ledger_entry": null
     },
-    "content_sha256": "d7060d02685c5fd04689d8edca49db6398cadb26d3cdfac36d59433cc94abe2e",
+    "content_sha256": "406997b20e388eaf8f2b6f72bdef2fcab6451363f6c4de7caa7f5731770b677a",
     "decision": {
       "decision_id": "decision-intent-agentic-payment",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -52,7 +81,7 @@
       "domain": "fixture-network",
       "evidence_refs": [],
       "expires_at": "2026-01-01T13:00:00Z",
-      "initiator": "agent-1",
+      "initiator": "agent-c",
       "intent_id": "intent-agentic-payment",
       "intent_type": "payment",
       "resource_id": "wallet-1",
@@ -64,7 +93,7 @@
       "algorithm": "ed25519",
       "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
       "schema_version": "1.0",
-      "signature": "8c04434909fb6c8419479a31ba6ee21b8e119f5afef842a1138b5ae68e86eafa802c8e6b9cd7d360624d2ae236370ccd8c5f779b3da9455473eecd34d0e99f0c"
+      "signature": "d8d297254cf3a3d04f1ebc111438a1b0a07026ef465d2482c4f40a7e9327b786576fa1e37987a533ce088cc2a0d84e2c6e3c5bf5bb5590faf1ca977f0806cf02"
     },
     "mandate_snapshot": {
       "actions": [
@@ -86,7 +115,7 @@
       ],
       "revoked": false,
       "schema_version": "1.0",
-      "subject": "agent-1",
+      "subject": "agent-c",
       "valid_from": "2025-12-31T12:00:00Z",
       "valid_until": "2026-01-02T12:00:00Z"
     },
@@ -104,7 +133,7 @@
     ],
     "reconciliation": null,
     "schema_version": "2.0",
-    "signature": "fe45e58121d8d4737233212fd9b51cfbac4501aab8ee7c1c7d92a5e41061fe8b0909ccea25e50e623063036fbbb918211fe3e57d426100f76ae8c5c97bb0720f",
+    "signature": "5bb6ce565ec8f7f29795af807f90547f49aa7838ca8c0d8d082f4ebd69877f0a7414acf5a8edf79cf3f2d990aa39ac3b3f2d4e9b9363cf677645915888e9ed02",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

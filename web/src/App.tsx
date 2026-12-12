@@ -675,6 +675,24 @@ function Detail({
           </div>
         ))}
       </div>
+      {s.adversarial_checks?.multi_agent_aggregate_exposure && (
+        <div className="failover-checks" aria-label="Aggregate exposure checks">
+          <h3>Aggregate agent exposure</h3>
+          <p>
+            Institution limit: {s.adversarial_checks.multi_agent_aggregate_exposure.institutional_limit}
+          </p>
+          {s.adversarial_checks.multi_agent_aggregate_exposure.agent_payments.map(
+            (payment) => (
+              <p key={payment.agent}>
+                {payment.agent}: {payment.amount} payment after {payment.exposure_before} exposure · {payment.decision}
+                {payment.reason_codes.length
+                  ? ` · ${payment.reason_codes.map(pretty).join(", ")}`
+                  : " · within limit"}
+              </p>
+            ),
+          )}
+        </div>
+      )}
       {s.adversarial_checks?.proven_non_acceptance &&
         s.adversarial_checks.ambiguous_timeout && (
           <div className="failover-checks" aria-label="Provider failover checks">

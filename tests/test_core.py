@@ -150,6 +150,15 @@ def test_all_scenarios_are_reproducible_and_evidence_verifies() -> None:
     agent = run_scenario("agentic-payment")[0]["adversarial_checks"]
     assert agent["permitted_payment"] == "GO"
     assert agent["delegation_escalation"] == "DELEGATION_PRIVILEGE_ESCALATION"
+    aggregate = agent["multi_agent_aggregate_exposure"]
+    assert [payment["decision"] for payment in aggregate["agent_payments"]] == [
+        "GO",
+        "GO",
+        "NO_GO",
+    ]
+    assert aggregate["agent_payments"][2]["reason_codes"] == [
+        "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"
+    ]
 
 
 def test_partial_settlement_scenario_preserves_execution_and_settlement_uncertainty() -> None:

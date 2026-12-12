@@ -7,7 +7,7 @@ Every value is synthetic and the fixed signing key is public test material. Thes
 | Name | Cases demonstrated |
 |---|---|
 | `institutional-asset-transfer` | Authorized baseline, fixture confirmation, fresh observation and matched reconciliation |
-| `agentic-payment` | Permitted payment; institution-wide exposure rejection; over-limit, unapproved counterparty, revocation and delegation escalation checks |
+| `agentic-payment` | Three agents each request a payment within their own mandate; the first two fit within aggregate exposure, while the third breaches the institution-wide limit; also checks transaction limit, counterparty, revocation and delegation escalation |
 | `settlement-divergence` | Finalized network result with different institutional ledger beneficiary |
 | `partial-settlement` | Partial adapter receipt and matching partial ledger amount; outcome remains `PARTIALLY_MATCHED` and unsettled |
 | `beneficiary-substitution` | Receipt changes the beneficiary relative to signed intent |

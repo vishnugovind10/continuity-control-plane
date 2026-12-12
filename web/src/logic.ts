@@ -10,6 +10,18 @@ export type Scenario = {
   evidence_integrity: string;
   assurance_reason_codes: string[];
   adversarial_checks?: {
+    multi_agent_aggregate_exposure?: {
+      institutional_limit: string;
+      agent_payments: Array<{
+        agent: string;
+        amount: string;
+        exposure_before: string;
+        decision: string;
+        reason_codes: string[];
+      }>;
+      rejected_agent: string;
+      reason_codes: string[];
+    };
     proven_non_acceptance?: {
       alternative_receipt_status: string;
       idempotency_key_reused: boolean;

@@ -43,6 +43,40 @@ describe("workspace keyboard interaction", () => {
                     },
                   }
                 : {}),
+              ...(scenario === "agentic-payment"
+                ? {
+                    adversarial_checks: {
+                      multi_agent_aggregate_exposure: {
+                        institutional_limit: "60",
+                        agent_payments: [
+                          {
+                            agent: "agent-a",
+                            amount: "25",
+                            exposure_before: "0",
+                            decision: "GO",
+                            reason_codes: [],
+                          },
+                          {
+                            agent: "agent-b",
+                            amount: "25",
+                            exposure_before: "25",
+                            decision: "GO",
+                            reason_codes: [],
+                          },
+                          {
+                            agent: "agent-c",
+                            amount: "25",
+                            exposure_before: "50",
+                            decision: "NO_GO",
+                            reason_codes: ["INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"],
+                          },
+                        ],
+                        rejected_agent: "agent-c",
+                        reason_codes: ["INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"],
+                      },
+                    },
+                  }
+                : {}),
               evidence_bundle: {
                 bundle_id: `bundle-${scenario}`,
                 execution: null,
@@ -161,6 +195,38 @@ describe("workspace keyboard interaction", () => {
     expect(failoverChecks?.textContent).toContain("Proven non-acceptance");
     expect(failoverChecks?.textContent).toContain("same idempotency key");
     expect(failoverChecks?.textContent).toContain("stopped without a second dispatch");
+  });
+
+  it("shows individually compliant agents rejected by the aggregate limit", async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const operationsButton = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Operations");
+    await act(() => {
+      operationsButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const agentRow = container.querySelector<HTMLTableRowElement>(
+      'tr[aria-label="Select Agentic payment scenario"]',
+    );
+    await act(() => {
+      agentRow?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    const aggregateChecks = container.querySelector(
+      '[aria-label="Aggregate exposure checks"]',
+    );
+    expect(aggregateChecks?.textContent).toContain("Institution limit: 60");
+    expect(aggregateChecks?.textContent).toContain("agent-a: 25 payment after 0 exposure · GO");
+    expect(aggregateChecks?.textContent).toContain("agent-b: 25 payment after 25 exposure · GO");
+    expect(aggregateChecks?.textContent).toContain(
+      "agent-c: 25 payment after 50 exposure · NO_GO",
+    );
+    expect(aggregateChecks?.textContent).toContain(
+      "INSTITUTIONAL EXPOSURE LIMIT EXCEEDED",
+    );
   });
 
   it("describes the maker-checker API boundary in the hosted workspace", async () => {
