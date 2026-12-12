@@ -37,6 +37,19 @@ in the named `api-data` volume. `docker compose down` retains this volume;
 Back up the volume and separately retain the reconciliation and lifecycle head
 hashes outside the database if you need to detect tail truncation.
 
+Use the SQLite online-backup command to create a checked snapshot inside the
+mounted volume:
+
+```powershell
+docker compose exec api continuity backup-state --database /data/continuity-api.sqlite3 --output /data/backups/continuity-api-2026-12-12.sqlite3
+```
+
+For a non-default tenant, add `--tenant-id <provisioned-tenant-id>`; repeat for
+each tenant database. Copy verified backups and reported chain heads to the
+institution's independently managed backup and anchoring systems. Restores
+must be rehearsed by the institution; this command only creates and verifies a
+snapshot.
+
 ## Container controls
 
 The image runs as UID 10001. Compose enables a read-only root filesystem,

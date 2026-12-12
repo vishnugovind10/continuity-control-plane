@@ -23,6 +23,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
 - A durable SQLite lifecycle event log with serialized transitions, provenance, replay-safe event IDs, a SHA-256 chain, and an offline verifier.
+- An online SQLite backup command that verifies the database and both lifecycle and reconciliation evidence chains before returning a snapshot digest.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
 - Adapter conformance behavior for stable idempotent replay, key reuse conflict and partial or mismatched receipts retained as unresolved evidence.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
@@ -148,11 +149,11 @@ Example: `settlement-divergence` reports pre-execution `decision: GO`, but final
 ## Local API
 
 The repository includes an authenticated, scope-checked FastAPI reference API.
-Its execution route is wired only to the fixture adapter. Configure a bearer
-token and trusted mandate public key before starting it; see [API setup and
-boundaries](docs/implementation/API.md). The local API supports optimistic,
-versioned cryptographic inventory writes and history in SQLite. It is for local
-integration development and is not deployed by the static Vercel workspace.
+The default reference profile uses fixture execution. An opt-in integrated
+profile requires OIDC, institution-owned snapshot and ledger sources, and
+provider execution before it reports ready. Configure it using [API setup and
+boundaries](docs/implementation/API.md). The API stores state in SQLite and is
+not deployed by the static Vercel workspace.
 
 ## Scenarios
 

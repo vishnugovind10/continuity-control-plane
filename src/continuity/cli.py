@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,7 +31,7 @@ from continuity.models import (
     StateEvent,
 )
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
-from continuity.state import LifecycleIntegrityError, LifecycleStore
+from continuity.state import LifecycleIntegrityError, LifecycleStore, tenant_database_path
 
 app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine")
 
@@ -341,6 +342,29 @@ def verify_reconciliation_log(
             raise typer.Exit(1)
     finally:
         store.close()
+
+
+@app.command("backup-state")
+def backup_state(
+    output: Path = typer.Option(..., "--output", "-o"),
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+    tenant_id: str | None = typer.Option(None, "--tenant-id"),
+) -> None:
+    """Create a consistent SQLite backup and verify its evidence chains."""
+    source = Path(tenant_database_path(database, tenant_id)) if tenant_id else database
+    if not source.is_file():
+        typer.echo(json.dumps({"valid": False, "reason": "DATABASE_NOT_FOUND"}))
+        raise typer.Exit(1)
+    try:
+        store = LifecycleStore(source)
+        try:
+            result = store.backup_to(output)
+        finally:
+            store.close()
+    except (OSError, ValueError, LifecycleIntegrityError, sqlite3.Error) as error:
+        typer.echo(json.dumps({"valid": False, "reason": "BACKUP_FAILED", "detail": str(error)}))
+        raise typer.Exit(1) from error
+    typer.echo(json.dumps({"valid": True, **result}, sort_keys=True))
 
 
 @app.command("resolve-unknown")

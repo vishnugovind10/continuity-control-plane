@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -40,6 +41,16 @@ class LifecycleConflict(ValueError):
 
 class LifecycleIntegrityError(RuntimeError):
     """Raised when persisted lifecycle events fail their hash-chain check."""
+
+
+def tenant_database_path(base_path: str | Path, tenant_id: str) -> str:
+    """Resolve the reference host's per-tenant SQLite file path."""
+    base = str(base_path)
+    if tenant_id == "default" or base == ":memory:":
+        return base
+    path = Path(base_path)
+    tenant_hash = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
+    return str(path.with_name(f"{path.stem}.tenant-{tenant_hash}{path.suffix}"))
 
 
 def _serialized(method):
@@ -239,6 +250,53 @@ class LifecycleStore:
             ).fetchone()
         actual_head = row["event_hash"] if row else "0" * 64
         return expected_head_hash is None or actual_head == expected_head_hash
+
+    @_serialized
+    def backup_to(self, destination: str | Path) -> dict[str, str]:
+        """Write a consistent, new SQLite snapshot and verify its integrity chains."""
+        if self._uri:
+            raise ValueError("cannot back up an in-memory lifecycle database")
+        source_path = Path(self.path).resolve(strict=True)
+        target_path = Path(destination).resolve()
+        if source_path == target_path:
+            raise ValueError("backup destination must differ from the source database")
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(target_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(descriptor)
+        try:
+            with closing(self._connect()) as source, closing(
+                sqlite3.connect(target_path, isolation_level=None)
+            ) as target:
+                target.row_factory = sqlite3.Row
+                source.backup(target)
+                integrity = target.execute("PRAGMA integrity_check").fetchall()
+                if [row[0] for row in integrity] != ["ok"]:
+                    raise LifecycleIntegrityError("SQLite backup integrity check failed")
+                if not self._verify_event_hashes(target):
+                    raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
+                if not self._verify_reconciliation_hashes(target):
+                    raise LifecycleIntegrityError("reconciliation hash chain is invalid")
+                lifecycle_head = target.execute(
+                    "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                reconciliation_head = target.execute(
+                    "SELECT record_hash FROM reconciliation_history ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+            digest = hashlib.sha256()
+            with target_path.open("rb") as backup_file:
+                for chunk in iter(lambda: backup_file.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return {
+                "backup_path": str(target_path),
+                "sha256": digest.hexdigest(),
+                "lifecycle_head_hash": lifecycle_head[0] if lifecycle_head else "0" * 64,
+                "reconciliation_head_hash": reconciliation_head[0]
+                if reconciliation_head
+                else "0" * 64,
+            }
+        except Exception:
+            target_path.unlink(missing_ok=True)
+            raise
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:

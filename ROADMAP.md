@@ -38,12 +38,14 @@ Implemented: the Vercel workspace can connect to an institution-operated API for
 
 Implemented: the API has an opt-in `integrated` deployment profile. It fails readiness unless OIDC, an explicit tenant registry, trusted operational snapshots, a source-backed ledger, and provider execution are configured. The default `reference` profile continues to support synthetic local fixtures. The integrated profile is a configuration guard, not a production certification or hardened storage boundary.
 
+Implemented: `continuity backup-state` creates a consistent SQLite snapshot, verifies database integrity and both evidence hash chains, and reports the backup digest and chain heads. Tenant database path resolution is shared with the API. Restore automation, replication, and externally managed backup retention remain future work.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
 - Add institution-controlled snapshot and ledger readers plus provider-specific execution and observation adapters; preserve explicit idempotency and unknown-outcome handling.
 - Supply institution-operated recovery evidence verifier and source readers with authenticated provenance and identity lifecycle controls.
-- Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, backups, monitoring, and recovery.
+- Add deployment operations for the API, managed key lifecycle, externally anchored audit heads, restore drills, replication, monitoring, and recovery.
 - Add tenant onboarding and institution-specific deployment guidance for the Vercel client and API.
 
 ## Out of scope for the first release

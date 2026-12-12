@@ -1029,6 +1029,53 @@ def test_lifecycle_hash_chain_detects_event_tampering(tmp_path: Path) -> None:
         LifecycleStore(path)
 
 
+def test_sqlite_backup_is_consistent_and_preserves_lifecycle_chain(tmp_path: Path) -> None:
+    from continuity.cli import app
+
+    source_path = tmp_path / "source.sqlite3"
+    backup_path = tmp_path / "backup" / "snapshot.sqlite3"
+    store = LifecycleStore(source_path)
+    event = StateEvent(
+        event_id="event-backup-1",
+        intent_id="intent-backup",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    store.append(event)
+    report = store.backup_to(backup_path)
+    assert report["lifecycle_head_hash"] == store.chain_head()
+    assert len(report["sha256"]) == 64
+    cli_backup = tmp_path / "cli-backup.sqlite3"
+    cli_result = CliRunner().invoke(
+        app,
+        ["backup-state", "--database", str(source_path), "--output", str(cli_backup)],
+    )
+    assert cli_result.exit_code == 0, cli_result.output
+    assert '"valid": true' in cli_result.stdout
+    with pytest.raises(FileExistsError):
+        store.backup_to(backup_path)
+    with pytest.raises(ValueError, match="must differ"):
+        store.backup_to(source_path)
+    with sqlite3.connect(source_path) as connection:
+        connection.execute(
+            "UPDATE lifecycle_events SET event_json=? WHERE event_id=?",
+            (event.model_copy(update={"source": "tampered"}).model_dump_json(), event.event_id),
+        )
+    failed_backup = tmp_path / "failed-backup.sqlite3"
+    with pytest.raises(LifecycleIntegrityError, match="event hash chain is invalid"):
+        store.backup_to(failed_backup)
+    assert not failed_backup.exists()
+    store.close()
+
+    backup = LifecycleStore(backup_path)
+    assert backup.verify_integrity(report["lifecycle_head_hash"])
+    assert backup.verify_reconciliation_integrity(report["reconciliation_head_hash"])
+    assert backup.events("intent-backup") == (event,)
+    backup.close()
+
+
 def test_lifecycle_hash_chain_migrates_existing_event_table(tmp_path: Path) -> None:
     path = tmp_path / "legacy-lifecycle.sqlite3"
     event = StateEvent(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -77,7 +76,7 @@ from continuity.models import (
     StrictModel,
 )
 from continuity.scenarios import SCENARIOS, run_scenario
-from continuity.state import LifecycleConflict, LifecycleStore
+from continuity.state import LifecycleConflict, LifecycleStore, tenant_database_path
 
 
 class RequestBodyLimitMiddleware:
@@ -404,16 +403,7 @@ class ApiService:
         with self.tenant_store_lock:
             store = self.tenant_stores.get(tenant_id)
             if store is None:
-                if self.database_path == ":memory:":
-                    tenant_database = ":memory:"
-                else:
-                    base_path = Path(self.database_path)
-                    tenant_hash = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()
-                    tenant_database = str(
-                        base_path.with_name(
-                            f"{base_path.stem}.tenant-{tenant_hash}{base_path.suffix}"
-                        )
-                    )
+                tenant_database = tenant_database_path(self.database_path, tenant_id)
                 store = LifecycleStore(tenant_database)
                 self.tenant_stores[tenant_id] = store
             return replace(self, store=store)
