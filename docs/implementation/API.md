@@ -111,8 +111,13 @@ app = create_app(operational_snapshot_provider=load_operational_snapshot)
 ```
 
 The provider is an in-process integration boundary, not a bundled institutional
-connector. The included deployment factory does not configure one from
-environment variables, and this API still uses the fixture execution adapter.
+connector. A host can inject an `execution_adapter` into `create_app` as well.
+It must implement `ExecutionAdapter.execute(intent, idempotency_key)` and return
+a typed `ExecutionReceipt`; the gateway checks its intent, key, beneficiary,
+asset and amount bindings, and never retries an unknown dispatch. The default
+adapter remains `FixtureAdapter`. Neither injection point is configured by the
+environment-based deployment factory, and no live institutional connector is
+included.
 Reconciliation accepts a typed ledger entry and uses stored observations for
 the intent resource and domain. Evidence retrieval is limited to the checked-in
 synthetic scenarios; the API does not persist arbitrary evidence bundles

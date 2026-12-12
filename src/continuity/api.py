@@ -28,7 +28,12 @@ from continuity.engine import (
     verify_crypto_discovery_signature,
     verify_evidence,
 )
-from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnapshot
+from continuity.gateway import (
+    ExecutionAdapter,
+    ExecutionGateway,
+    FixtureAdapter,
+    OperationalSnapshot,
+)
 from continuity.models import (
     CryptoDiscoverySubmission,
     CryptoInventoryAssessmentRequest,
@@ -212,7 +217,7 @@ class ApiService:
     credentials: Mapping[str, ApiCredential]
     trusted_public_key: bytes
     store: LifecycleStore
-    adapter: FixtureAdapter
+    adapter: ExecutionAdapter
     clock: Callable[[], datetime]
     trusted_discovery_keys: Mapping[str, bytes]
     database_path: str
@@ -372,6 +377,7 @@ def _create_service(
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
+    execution_adapter: ExecutionAdapter | None = None,
 ) -> ApiService:
     credentials = dict(credentials or {})
     if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
@@ -400,7 +406,7 @@ def _create_service(
         credentials=credentials,
         trusted_public_key=trusted_public_key,
         store=store,
-        adapter=FixtureAdapter(),
+        adapter=execution_adapter or FixtureAdapter(),
         clock=clock,
         trusted_discovery_keys=discovery_keys,
         database_path=str(database_path),
@@ -420,6 +426,7 @@ def create_app(
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
+    execution_adapter: ExecutionAdapter | None = None,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if (credentials is None) != (trusted_public_key is None):
@@ -447,6 +454,7 @@ def create_app(
             trusted_discovery_keys=trusted_discovery_keys,
             jwt_authenticator=jwt_authenticator,
             operational_snapshot_provider=operational_snapshot_provider,
+            execution_adapter=execution_adapter,
         )
         if credentials is not None and trusted_public_key is not None
         else None

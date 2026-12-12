@@ -18,8 +18,8 @@ from continuity.api import (
     _create_service,
     create_app,
 )
-from continuity.engine import canonical_json, sign_mandate
-from continuity.gateway import OperationalSnapshot
+from continuity.engine import FixtureAdapter, canonical_json, sign_mandate
+from continuity.gateway import ExecutionAdapter, OperationalSnapshot
 from continuity.models import (
     CryptoDiscoveryReport,
     CryptoInventoryRecord,
@@ -54,6 +54,7 @@ def _app(
     trusted_discovery_keys=None,
     jwt_authenticator=None,
     operational_snapshot_provider=None,
+    execution_adapter=None,
 ):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
     configured = (
@@ -69,6 +70,7 @@ def _app(
         trusted_discovery_keys=trusted_discovery_keys,
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
+        execution_adapter=execution_adapter,
     )
     return app, key
 
@@ -362,7 +364,17 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
 
 
 def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(tmp_path) -> None:
-    app, key = _app(tmp_path)
+    class RecordingAdapter(ExecutionAdapter):
+        def __init__(self):
+            self.delegate = FixtureAdapter()
+            self.calls = []
+
+        def execute(self, intent, idempotency_key):
+            self.calls.append((intent.intent_id, idempotency_key))
+            return self.delegate.execute(intent, idempotency_key)
+
+    adapter = RecordingAdapter()
+    app, key = _app(tmp_path, execution_adapter=adapter)
     intent, mandate = _base("api-flow")
     mandate_signature = sign_mandate(mandate, key)
     request = {
@@ -410,6 +422,7 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         executed = client.post("/v1/intents/execute", json=execution_request, headers=headers)
         assert executed.status_code == 200
         assert executed.json()["state"] == "CONFIRMED"
+        assert adapter.calls == [(intent.intent_id, "api-flow-key")]
         duplicate = client.post("/v1/intents/execute", json=execution_request, headers=headers)
         assert duplicate.json() == executed.json()
         state = client.get(f"/v1/intents/{intent.intent_id}/state", headers=headers)
