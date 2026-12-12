@@ -1266,6 +1266,20 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
             headers=headers,
         )
         assert conflict.status_code == 409
+        domain_observation = observation.model_copy(
+            update={
+                "observation_id": "api-domain-observation",
+                "subject": intent.domain,
+                "provenance": "authenticated local network observer submission",
+            }
+        )
+        domain_submitted = client.post(
+            "/v1/observations",
+            json=domain_observation.model_dump(mode="json"),
+            headers=headers,
+        )
+        assert domain_submitted.status_code == 200
+        trusted_observations.append(domain_observation)
 
         evaluated = client.post("/v1/intents/evaluate", json=request, headers=headers)
         assert evaluated.status_code == 200
@@ -2667,6 +2681,13 @@ def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) ->
         observed_at=NOW,
         provenance="institution-owned observation provider",
     )
+    domain_observation = observation.model_copy(
+        update={
+            "observation_id": "ledger-reconciliation-domain-observation",
+            "subject": intent.domain,
+            "provenance": "institution-owned network observation provider",
+        }
+    )
 
     def snapshot_provider(identity, requested_intent):
         snapshot_calls.append(
@@ -2677,7 +2698,7 @@ def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) ->
             mandate_signature=sign_mandate(mandate, signing_key),
             trusted_public_key=signing_key.public_key().public_bytes_raw(),
             available_balance=Decimal("1000"),
-            observations=(observation,),
+                observations=(observation, domain_observation),
         )
 
     def ledger_provider(identity, intent):
