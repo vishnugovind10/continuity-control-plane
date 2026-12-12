@@ -21,10 +21,10 @@ require bearer authorization.
 
 `CONTINUITY_DEPLOYMENT_PROFILE` defaults to `reference`. The opt-in
 `integrated` profile fails readiness unless OIDC is configured without static
-tokens, the provisioned tenant registry is explicit, trusted snapshot and
-institutional ledger sources are configured, and execution is mapped through
-a provider adapter. This prevents a deployment from presenting caller-supplied
-facts or fixture execution as an institution-connected setup. It does not
+tokens, the provisioned tenant registry and allowed client-ID list are explicit,
+trusted snapshot and institutional ledger sources are configured, and execution
+is mapped through a provider adapter. This prevents a deployment from presenting
+caller-supplied facts or fixture execution as an institution-connected setup. It does not
 upgrade SQLite to a distributed database, harden the host, certify adapters,
 or make the deployment production-ready; those controls remain the
 institution operator's responsibility.
@@ -49,6 +49,7 @@ $env:CONTINUITY_OIDC_AUDIENCE = "continuity-api"
 $env:CONTINUITY_OIDC_JWKS_URI = "https://identity.example.org/tenant/discovery/v2.0/keys"
 $env:CONTINUITY_OIDC_TENANT_CLAIM = "tenant_id"
 $env:CONTINUITY_OIDC_ALLOWED_TENANTS = "institution-a,institution-b"
+$env:CONTINUITY_OIDC_ALLOWED_CLIENT_IDS = "continuity-operator-console,continuity-service-client"
 ```
 
 The issuer and JWKS URL must use HTTPS. Continuity verifies signatures using
@@ -64,6 +65,11 @@ The deployment must also provision an explicit comma-separated
 tenant receives `403` before a tenant store is created. This prevents arbitrary
 signed tenant claims from allocating storage. With static tokens, the allowed
 tenant set is derived from the configured credentials.
+Optionally set `CONTINUITY_OIDC_ALLOWED_CLIENT_IDS` to a comma-separated list
+of approved OIDC `client_id` claims. When set, valid tokens from other client
+applications are rejected with `401`, even if their issuer, audience and
+scopes match. Client IDs are identifiers, not secrets. The integrated profile
+requires this allowlist to be explicit.
 JWKS responses are cached for five minutes. Configure the identity provider to
 issue access tokens for this API audience and map its tenant and scope claims
 explicitly. Static-token and OIDC settings cannot be enabled together.
@@ -510,17 +516,19 @@ Reviewers use both `crypto:read` to inspect the asset request history and
 `crypto:approve` to record the decision. Configure these as separate credential
 IDs and tokens as shown above.
 
-Static-token authentication is for local development. OIDC JWT verification is
-available, but the API still does not provide identity lifecycle management,
-token issuance or managed key rotation. There is no rate limiting, request-size
-policy, production audit sink, network policy or real provider adapter. Tenant
-files are local application partitions, not a hardened security boundary
-between hostile workloads or administrators with access to the process and
-database directory. The API is not a production financial execution service.
-A production deployment must supply institution-controlled authorization,
-managed secrets, transport security, request limits, verified audit identity,
-hardened tenant isolation and approved operational controls. No CORS origins
-are enabled by this app.
+Static-token authentication is for local development. OIDC JWT verification
+can restrict accepted client applications, but the API still does not provide
+identity lifecycle management, token issuance or managed key rotation. There is
+no rate limiting, production audit sink, network policy or provider-specific
+adapter. The API applies a request-body size limit, but that is not a general
+abuse-control policy. Tenant files are local application partitions, not a
+hardened security boundary between hostile workloads or administrators with
+access to the process and database directory. The API is not a production
+financial execution service. A production deployment must supply
+institution-controlled authorization, managed secrets, transport security,
+verified audit identity, hardened tenant isolation and approved operational
+controls. Browser origins are denied unless explicitly configured with
+`CONTINUITY_CORS_ORIGINS`.
 
 The API rejects request bodies larger than 1 MiB by default before JSON parsing.
 Embedding hosts can set `max_request_bytes` in `create_app` to a positive byte

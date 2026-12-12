@@ -246,10 +246,27 @@ class JwtAccessTokenAuthenticator:
     tenant_claim: str
     jwks_client: PyJWKClient
     algorithms: tuple[str, ...] = ("RS256",)
+    allowed_client_ids: frozenset[str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.allowed_client_ids is not None and (
+            not self.allowed_client_ids
+            or any(
+                not client_id.strip() or client_id != client_id.strip()
+                for client_id in self.allowed_client_ids
+            )
+        ):
+            raise ValueError("OIDC allowed client IDs must be nonempty and trimmed")
 
     @classmethod
     def from_config(
-        cls, *, issuer: str, audience: str, jwks_uri: str, tenant_claim: str = "tenant_id"
+        cls,
+        *,
+        issuer: str,
+        audience: str,
+        jwks_uri: str,
+        tenant_claim: str = "tenant_id",
+        allowed_client_ids: frozenset[str] | None = None,
     ) -> JwtAccessTokenAuthenticator:
         issuer_url = urlparse(issuer)
         jwks_url = urlparse(jwks_uri)
@@ -266,7 +283,13 @@ class JwtAccessTokenAuthenticator:
             timeout=5,
             cooldown_duration=30,
         )
-        return cls(issuer, audience, tenant_claim, client)
+        return cls(
+            issuer,
+            audience,
+            tenant_claim,
+            client,
+            allowed_client_ids=allowed_client_ids,
+        )
 
     def authenticate(self, token: str) -> ApiIdentity:
         try:
@@ -306,6 +329,11 @@ class JwtAccessTokenAuthenticator:
             or not claims["jti"].strip()
         ):
             raise ValueError("required subject, tenant, client, or token ID is missing")
+        if (
+            self.allowed_client_ids is not None
+            and claims["client_id"] not in self.allowed_client_ids
+        ):
+            raise ValueError("client application is not allowed")
         scope_claim = claims.get("scope", claims.get("scp", ""))
         if isinstance(scope_claim, str):
             scopes = frozenset(scope_claim.split())
@@ -536,9 +564,15 @@ def _service_from_environment() -> ApiService:
             json.loads(execution_tenants_json) if execution_tenants_json else None
         )
         raw_allowed_tenants = os.environ.get("CONTINUITY_OIDC_ALLOWED_TENANTS", "")
+        raw_allowed_client_ids = os.environ.get("CONTINUITY_OIDC_ALLOWED_CLIENT_IDS", "")
         allowed_tenants = (
             frozenset(value.strip() for value in raw_allowed_tenants.split(",") if value.strip())
             if raw_allowed_tenants
+            else None
+        )
+        allowed_client_ids = (
+            frozenset(value.strip() for value in raw_allowed_client_ids.split(",") if value.strip())
+            if raw_allowed_client_ids
             else None
         )
         credentials = {
@@ -557,6 +591,8 @@ def _service_from_environment() -> ApiService:
                 raise ValueError(
                     "integrated profile requires OIDC and an explicit provisioned tenant registry"
                 )
+            if not allowed_client_ids:
+                raise ValueError("integrated profile requires an explicit OIDC client ID allowlist")
             if not snapshot_endpoint or not ledger_endpoint:
                 raise ValueError(
                     "integrated profile requires trusted snapshot and institutional ledger sources"
@@ -664,6 +700,7 @@ def _service_from_environment() -> ApiService:
                 audience=oidc_values[1],
                 jwks_uri=oidc_values[2],
                 tenant_claim=os.environ.get("CONTINUITY_OIDC_TENANT_CLAIM", "tenant_id"),
+                allowed_client_ids=allowed_client_ids,
             )
             if oidc_configured
             else None
@@ -792,10 +829,15 @@ def _create_service(
             "an operational_snapshot_provider is required for source-backed reconciliation"
         )
     if deployment_profile == "integrated":
-        if credentials or jwt_authenticator is None or allowed_tenants is None:
+        if (
+            credentials
+            or jwt_authenticator is None
+            or allowed_tenants is None
+            or not jwt_authenticator.allowed_client_ids
+        ):
             raise ValueError(
-                "integrated profile requires OIDC without static tokens and an explicit "
-                "provisioned tenant registry"
+                "integrated profile requires OIDC without static tokens, an explicit "
+                "provisioned tenant registry, and an allowed client ID list"
             )
         if operational_snapshot_provider is None or institutional_ledger_entry_provider is None:
             raise ValueError(

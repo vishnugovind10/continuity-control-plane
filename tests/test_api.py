@@ -545,6 +545,24 @@ def test_integrated_profile_rejects_reference_auth_and_adapters(tmp_path) -> Non
             database_path=tmp_path / "integrated.sqlite3",
             deployment_profile="integrated",
         )
+    with pytest.raises(ValueError, match="allowed client ID list"):
+        create_app(
+            credentials={},
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            database_path=tmp_path / "integrated-no-client-list.sqlite3",
+            jwt_authenticator=JwtAccessTokenAuthenticator.from_config(
+                issuer="https://identity.example.test/",
+                audience="continuity-api",
+                jwks_uri="https://identity.example.test/jwks",
+            ),
+            allowed_tenants=frozenset({"institution-a"}),
+            operational_snapshot_provider=lambda _identity, _intent: None,
+            institutional_ledger_entry_provider=lambda _tenant, _principal, _intent_id: None,
+            execution_adapter=HttpJsonExecutionAdapter(
+                "https://provider.example/execute", "synthetic-token"
+            ),
+            deployment_profile="integrated",
+        )
 
 
 def test_integrated_profile_reports_connected_dependencies(tmp_path) -> None:
@@ -553,7 +571,12 @@ def test_integrated_profile_reports_connected_dependencies(tmp_path) -> None:
         credentials={},
         trusted_public_key=key.public_key().public_bytes_raw(),
         database_path=tmp_path / "integrated.sqlite3",
-        jwt_authenticator=object(),  # Readiness does not authenticate a token.
+        jwt_authenticator=JwtAccessTokenAuthenticator.from_config(
+            issuer="https://identity.example.test/",
+            audience="continuity-api",
+            jwks_uri="https://identity.example.test/jwks",
+            allowed_client_ids=frozenset({"approved-operations-ui"}),
+        ),
         allowed_tenants=frozenset({"institution-a"}),
         operational_snapshot_provider=lambda _identity, _intent: None,
         institutional_ledger_entry_provider=lambda _tenant, _principal, _intent_id: None,
@@ -569,6 +592,60 @@ def test_integrated_profile_reports_connected_dependencies(tmp_path) -> None:
             "snapshot_provider": "injected",
             "execution_adapter": "injected",
         }
+
+
+def test_integrated_environment_requires_and_loads_oidc_client_allowlist(
+    tmp_path, monkeypatch
+) -> None:
+    for name in (
+        "CONTINUITY_API_TOKENS",
+        "CONTINUITY_OIDC_ISSUER",
+        "CONTINUITY_OIDC_AUDIENCE",
+        "CONTINUITY_OIDC_JWKS_URI",
+        "CONTINUITY_OIDC_ALLOWED_TENANTS",
+        "CONTINUITY_OIDC_ALLOWED_CLIENT_IDS",
+        "CONTINUITY_SNAPSHOT_ENDPOINT",
+        "CONTINUITY_SNAPSHOT_SERVICE_TOKEN",
+        "CONTINUITY_LEDGER_ENDPOINT",
+        "CONTINUITY_LEDGER_SERVICE_TOKEN",
+        "CONTINUITY_EXECUTION_ENDPOINT",
+        "CONTINUITY_EXECUTION_SERVICE_TOKEN",
+        "CONTINUITY_EXECUTION_TENANTS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    mandate_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    monkeypatch.setenv("CONTINUITY_DEPLOYMENT_PROFILE", "integrated")
+    monkeypatch.setenv(
+        "CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY",
+        mandate_key.public_key().public_bytes_raw().hex(),
+    )
+    monkeypatch.setenv("CONTINUITY_API_DATABASE", str(tmp_path / "integrated-env.sqlite3"))
+    monkeypatch.setenv("CONTINUITY_OIDC_ISSUER", "https://identity.example.test/")
+    monkeypatch.setenv("CONTINUITY_OIDC_AUDIENCE", "continuity-api")
+    monkeypatch.setenv("CONTINUITY_OIDC_JWKS_URI", "https://identity.example.test/jwks")
+    monkeypatch.setenv("CONTINUITY_OIDC_ALLOWED_TENANTS", "institution-a")
+    monkeypatch.setenv("CONTINUITY_OIDC_ALLOWED_CLIENT_IDS", "approved-operations-ui")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_ENDPOINT", "https://authority.example/snapshot")
+    monkeypatch.setenv("CONTINUITY_SNAPSHOT_SERVICE_TOKEN", "snapshot-service-token")
+    monkeypatch.setenv("CONTINUITY_LEDGER_ENDPOINT", "https://ledger.example/entry")
+    monkeypatch.setenv("CONTINUITY_LEDGER_SERVICE_TOKEN", "ledger-service-token")
+    monkeypatch.setenv(
+        "CONTINUITY_EXECUTION_TENANTS",
+        json.dumps(
+            {
+                "institution-a": {
+                    "endpoint": "https://provider.example/execute",
+                    "service_token": "execution-service-token",
+                }
+            }
+        ),
+    )
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/ready").json()["deployment_profile"] == "integrated"
+        assert app.state.api_service.jwt_authenticator.allowed_client_ids == frozenset(
+            {"approved-operations-ui"}
+        )
 
 
 def test_api_requires_a_valid_bearer_token_and_endpoint_scope(tmp_path) -> None:
@@ -760,6 +837,7 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
         audience=audience,
         tenant_claim="tenant_id",
         jwks_client=PyJWKClient(f"http://127.0.0.1:{server.server_port}/jwks", timeout=2),
+        allowed_client_ids=frozenset({"continuity-operator-console"}),
     )
 
     def access_token(**overrides) -> str:
@@ -841,6 +919,11 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
                 headers=_authorization(access_token(aud="another-api")),
             )
             assert bad_audience.status_code == 401
+            unauthorized_client = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(client_id="unregistered-application")),
+            )
+            assert unauthorized_client.status_code == 401
             wrong_token_type = client.get(
                 "/v1/crypto/inventory",
                 headers=_authorization(access_token(typ="JWT")),
