@@ -85,6 +85,7 @@ def test_unconfigured_api_fails_closed(tmp_path, monkeypatch) -> None:
     app = create_app()
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code == 503
         response = client.get("/v1/scenarios", headers=_authorization())
         assert response.status_code == 503
 
@@ -385,6 +386,13 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
     }
     headers = _authorization()
     with TestClient(app) as client:
+        readiness = client.get("/ready")
+        assert readiness.status_code == 200
+        assert readiness.json() == {
+            "status": "ready",
+            "snapshot_provider": "caller-supplied",
+            "execution_adapter": "injected",
+        }
         stale = client.post("/v1/intents/evaluate", json=request, headers=headers)
         assert stale.status_code == 200
         assert stale.json()["outcome"] == "ABSTAIN"
@@ -510,6 +518,13 @@ def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(
         operational_snapshot_provider=trusted_snapshot,
     )
     with TestClient(app) as client:
+        readiness = client.get("/ready")
+        assert readiness.status_code == 200
+        assert readiness.json() == {
+            "status": "ready",
+            "snapshot_provider": "injected",
+            "execution_adapter": "fixture",
+        }
         response = client.post(
             "/v1/intents/evaluate",
             json={

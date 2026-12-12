@@ -16,7 +16,15 @@ Generate a random development token with `python -c "import secrets; print(secre
 The configured private signing key must remain with the approval signer; only
 the public key is configured on the API. The app has no default credential: if
 environment settings are missing or invalid, operational requests return
-`503`. `/health` is the only unauthenticated route.
+`503`. Health and readiness probes are unauthenticated; operational routes
+require bearer authorization.
+
+`GET /health` is a liveness probe and reports only that the process is serving.
+`GET /ready` resolves the configured API service and returns `503` if auth,
+trusted signing key, or local SQLite setup is unavailable. On success it reports
+whether decision inputs come from the caller or an injected provider and whether
+execution uses the fixture or an injected adapter. Readiness does not certify
+production safety or external provider health.
 
 ## OIDC JWT access-token authentication
 

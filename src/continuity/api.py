@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -525,7 +526,29 @@ def create_app(
 
     @api.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "mode": "fixture-reference"}
+        return {"status": "ok"}
+
+    @api.get("/ready")
+    def readiness(request: Request) -> dict[str, str]:
+        service = request.app.state.api_service
+        if service is None:
+            try:
+                service = _service_from_environment()
+            except (RuntimeError, OSError, sqlite3.Error) as error:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="API credentials, trusted keys, or storage are not ready",
+                ) from error
+            request.app.state.api_service = service
+        return {
+            "status": "ready",
+            "snapshot_provider": (
+                "injected" if service.operational_snapshot_provider else "caller-supplied"
+            ),
+            "execution_adapter": "injected"
+            if not isinstance(service.adapter, FixtureAdapter)
+            else "fixture",
+        }
 
     @api.get("/v1/scenarios")
     def list_scenarios(
