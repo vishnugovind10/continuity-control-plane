@@ -1,0 +1,386 @@
+"""Authenticated local-reference HTTP API; provider writes remain fixture-only."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+from collections.abc import Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import Field
+
+from continuity.engine import reconcile_ledger, verify_evidence
+from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnapshot
+from continuity.models import (
+    Decision,
+    EvidenceBundle,
+    ExecutionReceipt,
+    InstitutionalLedgerEntry,
+    Intent,
+    Mandate,
+    Observation,
+    Reconciliation,
+    ReconciliationRules,
+    SignatureEnvelope,
+    StrictModel,
+)
+from continuity.scenarios import SCENARIOS, run_scenario
+from continuity.state import LifecycleConflict, LifecycleStore
+
+API_SCOPES = frozenset(
+    {
+        "evaluate",
+        "execute",
+        "observe",
+        "inspect",
+        "reconcile",
+        "evidence:read",
+        "evidence:verify",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ApiCredential:
+    token: str
+    scopes: frozenset[str]
+
+
+class IntentRequest(StrictModel):
+    intent: Intent
+    mandate: Mandate
+    mandate_signature: SignatureEnvelope
+    mandate_chain: tuple[Mandate, ...] = ()
+    mandate_chain_signatures: tuple[SignatureEnvelope, ...] = ()
+    current_exposure: Decimal = Field(default=Decimal("0"), ge=0)
+    institutional_limit: Decimal | None = Field(default=None, ge=0)
+    available_balance: Decimal = Field(default=Decimal("0"), ge=0)
+    required_resource_access: bool = True
+    crypto_negotiated: str = "UNKNOWN"
+    require_hybrid: bool = False
+
+
+class ExecuteRequest(IntentRequest):
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class ReconciliationRequest(StrictModel):
+    intent: Intent
+    execution: ExecutionReceipt | None
+    ledger_entry: InstitutionalLedgerEntry | None
+    rules: ReconciliationRules = Field(default_factory=ReconciliationRules)
+
+
+class VerifyEvidenceRequest(StrictModel):
+    evidence_bundle: EvidenceBundle
+
+
+@dataclass
+class ApiService:
+    credentials: Mapping[str, ApiCredential]
+    trusted_public_key: bytes
+    store: LifecycleStore
+    adapter: FixtureAdapter
+    clock: Callable[[], datetime]
+
+    def snapshot(self, request: IntentRequest) -> OperationalSnapshot:
+        observations = self.store.observations(
+            subjects=(request.intent.resource_id, request.intent.domain)
+        )
+        return OperationalSnapshot(
+            mandate=request.mandate,
+            mandate_signature=request.mandate_signature,
+            trusted_public_key=self.trusted_public_key,
+            current_exposure=request.current_exposure,
+            institutional_limit=request.institutional_limit,
+            available_balance=request.available_balance,
+            required_resource_access=request.required_resource_access,
+            observations=observations,
+            crypto_negotiated=request.crypto_negotiated,
+            require_hybrid=request.require_hybrid,
+            mandate_chain=request.mandate_chain,
+            mandate_chain_signatures=request.mandate_chain_signatures,
+        )
+
+    def gateway(self, request: IntentRequest) -> ExecutionGateway:
+        return ExecutionGateway(
+            snapshots=lambda: self.snapshot(request),
+            clock=self.clock,
+            lifecycle=self.store,
+            adapter=self.adapter,
+        )
+
+    def evaluate(self, request: IntentRequest) -> Decision:
+        decision = self.gateway(request).evaluate_request(request.intent)
+        self.store.save_decision(decision)
+        return decision
+
+
+def _service_from_environment() -> ApiService:
+    raw_credentials = os.environ.get("CONTINUITY_API_TOKENS", "")
+    raw_public_key = os.environ.get("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", "")
+    if not raw_credentials or not raw_public_key:
+        raise RuntimeError(
+            "CONTINUITY_API_TOKENS and CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY are required"
+        )
+    try:
+        configured = json.loads(raw_credentials)
+        credentials = {
+            token_id: ApiCredential(
+                token=entry["token"], scopes=frozenset(entry["scopes"])
+            )
+            for token_id, entry in configured.items()
+        }
+        public_key = bytes.fromhex(raw_public_key)
+    except (AttributeError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        raise RuntimeError("invalid API token or trusted public key configuration") from error
+    try:
+        return _create_service(
+            credentials,
+            public_key,
+            os.environ.get("CONTINUITY_API_DATABASE", "continuity-api.sqlite3"),
+            clock=lambda: datetime.now(UTC),
+        )
+    except ValueError as error:
+        raise RuntimeError("invalid API token or trusted public key configuration") from error
+
+
+def _create_service(
+    credentials: Mapping[str, ApiCredential],
+    trusted_public_key: bytes,
+    database_path: str | Path,
+    *,
+    clock: Callable[[], datetime],
+) -> ApiService:
+    if not credentials or len(trusted_public_key) != 32:
+        raise ValueError("at least one API credential and a 32-byte trusted key are required")
+    seen_tokens: set[str] = set()
+    for token_id, credential in credentials.items():
+        if not token_id.strip() or len(credential.token) < 32:
+            raise ValueError("token IDs are required and bearer tokens must be at least 32 chars")
+        if credential.token in seen_tokens:
+            raise ValueError("bearer tokens must be unique")
+        if not credential.scopes:
+            raise ValueError("each bearer token must have at least one scope")
+        seen_tokens.add(credential.token)
+        unknown = credential.scopes - API_SCOPES
+        if unknown:
+            raise ValueError(f"unknown API scopes: {', '.join(sorted(unknown))}")
+    if str(database_path) != ":memory:":
+        Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+    return ApiService(
+        credentials=credentials,
+        trusted_public_key=trusted_public_key,
+        store=LifecycleStore(database_path),
+        adapter=FixtureAdapter(),
+        clock=clock,
+    )
+
+
+def create_app(
+    *,
+    credentials: Mapping[str, ApiCredential] | None = None,
+    trusted_public_key: bytes | None = None,
+    database_path: str | Path = "continuity-api.sqlite3",
+    clock: Callable[[], datetime] | None = None,
+) -> FastAPI:
+    """Create an API app; omit credentials to load deployment configuration on first request."""
+    if (credentials is None) != (trusted_public_key is None):
+        raise ValueError("credentials and trusted_public_key must be provided together")
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        yield
+        service = application.state.api_service
+        if service is not None:
+            service.store.close()
+
+    api = FastAPI(
+        title="Continuity Control Plane API",
+        version="0.1.0",
+        description="Authenticated local reference API. Execution uses fixtures only.",
+        lifespan=lifespan,
+    )
+    api.state.api_service = (
+        _create_service(
+            credentials,
+            trusted_public_key,
+            database_path,
+            clock=clock or (lambda: datetime.now(UTC)),
+        )
+        if credentials is not None and trusted_public_key is not None
+        else None
+    )
+    bearer = HTTPBearer(auto_error=False)
+
+    def require_scope(scope: str):
+        async def authorize(
+            request: Request,
+            authorization: HTTPAuthorizationCredentials | None = Depends(bearer),
+        ) -> ApiService:
+            service = request.app.state.api_service
+            if service is None:
+                try:
+                    service = _service_from_environment()
+                except RuntimeError as error:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="API credentials and trusted key are not configured",
+                    ) from error
+                request.app.state.api_service = service
+            if authorization is None or authorization.scheme.lower() != "bearer":
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="bearer token required",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            matched: ApiCredential | None = None
+            for configured in service.credentials.values():
+                if hmac.compare_digest(authorization.credentials, configured.token):
+                    matched = configured
+                    break
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="invalid bearer token",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            if scope not in matched.scopes:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="token lacks required scope",
+                )
+            return service
+
+        return authorize
+
+    @api.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "mode": "fixture-reference"}
+
+    @api.get("/v1/scenarios")
+    def list_scenarios(
+        _: ApiService = Depends(require_scope("evidence:read")),
+    ) -> dict[str, list[str]]:
+        return {"scenarios": list(SCENARIOS)}
+
+    @api.post("/v1/intents/evaluate")
+    def evaluate_intent(
+        payload: IntentRequest,
+        service: ApiService = Depends(require_scope("evaluate")),
+    ) -> Decision:
+        return service.evaluate(payload)
+
+    @api.post("/v1/intents/execute")
+    def execute_intent(
+        payload: ExecuteRequest,
+        service: ApiService = Depends(require_scope("execute")),
+    ) -> dict[str, object]:
+        try:
+            result = service.gateway(payload).execute(payload.intent, payload.idempotency_key)
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        service.store.save_decision(result.decision)
+        return {
+            "decision": result.decision.model_dump(mode="json"),
+            "state": result.state,
+            "receipt": result.receipt.model_dump(mode="json") if result.receipt else None,
+        }
+
+    @api.post("/v1/observations")
+    def submit_observation(
+        payload: Observation,
+        service: ApiService = Depends(require_scope("observe")),
+    ) -> dict[str, object]:
+        try:
+            accepted = service.store.submit_observation(payload)
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"observation_id": payload.observation_id, "accepted": accepted}
+
+    @api.get("/v1/intents/{intent_id}/state")
+    def inspect_state(
+        intent_id: str,
+        service: ApiService = Depends(require_scope("inspect")),
+    ) -> dict[str, object]:
+        record = service.store.execution_record(intent_id)
+        events = service.store.events(intent_id)
+        if not record and not events:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent state not found"
+            )
+        return {
+            "intent_id": intent_id,
+            "decision": (
+                record.decision.model_dump(mode="json")
+                if record
+                else service.store.decision(intent_id).model_dump(mode="json")
+                if service.store.decision(intent_id)
+                else None
+            ),
+            "execution_record": record.model_dump(mode="json") if record else None,
+            "events": [event.model_dump(mode="json") for event in events],
+            "reservation_held": service.store.reservation_exists(intent_id),
+        }
+
+    @api.get("/v1/decisions/{intent_id}")
+    def inspect_decision(
+        intent_id: str,
+        service: ApiService = Depends(require_scope("inspect")),
+    ) -> Decision:
+        decision = service.store.decision(intent_id)
+        if decision is None:
+            record = service.store.execution_record(intent_id)
+            decision = record.decision if record else None
+        if decision is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="decision not found")
+        return decision
+
+    @api.post("/v1/reconciliations")
+    def request_reconciliation(
+        payload: ReconciliationRequest,
+        service: ApiService = Depends(require_scope("reconcile")),
+    ) -> Reconciliation:
+        observations = service.store.observations(
+            subjects=(payload.intent.resource_id, payload.intent.domain)
+        )
+        return reconcile_ledger(
+            payload.intent,
+            payload.execution,
+            payload.ledger_entry,
+            observations=observations,
+            now=service.clock(),
+            rules=payload.rules,
+        )
+
+    @api.get("/v1/evidence/{bundle_id}")
+    def retrieve_evidence(
+        bundle_id: str,
+        _: ApiService = Depends(require_scope("evidence:read")),
+    ) -> EvidenceBundle:
+        for scenario in SCENARIOS:
+            _, bundle = run_scenario(scenario)
+            if bundle.bundle_id == bundle_id:
+                return bundle
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="evidence bundle not found"
+        )
+
+    @api.post("/v1/evidence/verify")
+    def check_evidence(
+        payload: VerifyEvidenceRequest,
+        _: ApiService = Depends(require_scope("evidence:verify")),
+    ) -> dict[str, object]:
+        valid, reason = verify_evidence(payload.evidence_bundle)
+        return {"valid": valid, "reason": reason}
+
+    return api
+
+
+app = create_app()

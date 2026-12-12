@@ -194,6 +194,10 @@ class ExecutionGateway:
         )
         return decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})
 
+    def evaluate_request(self, intent: Intent) -> Decision:
+        """Evaluate one intent against the gateway's current configured snapshot."""
+        return self._decision(intent, self.snapshots())
+
     def _reject(
         self,
         intent: Intent,

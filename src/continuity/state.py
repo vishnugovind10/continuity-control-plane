@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
 from continuity.lifecycle import validate_transition
-from continuity.models import ExecutionRecord, Intent, StateEvent
+from continuity.models import Decision, ExecutionRecord, Intent, Observation, StateEvent
 
 
 class LifecycleConflict(ValueError):
@@ -92,6 +92,19 @@ class LifecycleStore:
                 connection.execute("ALTER TABLE reservations ADD COLUMN reserved_at TEXT")
             if "expires_at" not in reservation_columns:
                 connection.execute("ALTER TABLE reservations ADD COLUMN expires_at TEXT")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS decision_snapshots ("
+                "intent_id TEXT PRIMARY KEY, decision_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS observations ("
+                "observation_id TEXT PRIMARY KEY, subject TEXT NOT NULL, "
+                "source TEXT NOT NULL, observed_at TEXT NOT NULL, observation_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS observation_subject_time "
+                "ON observations(subject, observed_at)"
+            )
 
     def _append_in_transaction(self, connection: sqlite3.Connection, event: StateEvent) -> int:
         if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():
@@ -467,6 +480,76 @@ class LifecycleStore:
                 )
             connection.execute("COMMIT")
             return existing_record is None
+
+    @_serialized
+    def save_decision(self, decision: Decision) -> None:
+        """Persist the latest API evaluation snapshot for an intent."""
+        with closing(self._connect()) as connection:
+            connection.execute(
+                "INSERT INTO decision_snapshots(intent_id,decision_json) VALUES(?,?) "
+                "ON CONFLICT(intent_id) DO UPDATE SET decision_json=excluded.decision_json",
+                (decision.intent_id, decision.model_dump_json()),
+            )
+
+    @_serialized
+    def decision(self, intent_id: str) -> Decision | None:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT decision_json FROM decision_snapshots WHERE intent_id=?", (intent_id,)
+            ).fetchone()
+        return Decision.model_validate_json(row["decision_json"]) if row else None
+
+    @_serialized
+    def submit_observation(self, observation: Observation) -> bool:
+        """Store an immutable source observation; return false for an exact replay."""
+        encoded = observation.model_dump_json()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT observation_json FROM observations WHERE observation_id=?",
+                (observation.observation_id,),
+            ).fetchone()
+            if existing:
+                if existing["observation_json"] != encoded:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("OBSERVATION_ID_CONFLICT")
+                connection.execute("COMMIT")
+                return False
+            connection.execute(
+                "INSERT INTO observations "
+                "(observation_id,subject,source,observed_at,observation_json) "
+                "VALUES(?,?,?,?,?)",
+                (
+                    observation.observation_id,
+                    observation.subject,
+                    observation.source,
+                    observation.observed_at.astimezone(UTC).isoformat(),
+                    encoded,
+                ),
+            )
+            connection.execute("COMMIT")
+            return True
+
+    @_serialized
+    def observations(self, subjects: tuple[str, ...] | None = None) -> tuple[Observation, ...]:
+        """Return accepted observations in stable timestamp and ID order."""
+        with closing(self._connect()) as connection:
+            if subjects is None:
+                rows = connection.execute(
+                    "SELECT observation_json FROM observations "
+                    "ORDER BY observed_at, observation_id"
+                ).fetchall()
+            elif not subjects:
+                return ()
+            else:
+                placeholders = ",".join("?" for _ in subjects)
+                rows = connection.execute(
+                    "SELECT observation_json FROM observations WHERE subject IN ("
+                    + placeholders
+                    + ") ORDER BY observed_at, observation_id",
+                    subjects,
+                ).fetchall()
+        return tuple(Observation.model_validate_json(row["observation_json"]) for row in rows)
 
     @_serialized
     def execution_record(self, intent_id: str) -> ExecutionRecord | None:

@@ -10,8 +10,9 @@ Implemented: operator-recorded resolution of unknown outcomes without redispatch
 
 ## Next
 
-1. Add API only with authentication and authorization boundaries suitable for the intended deployment.
-2. Add cryptographic inventory/migration records without claiming real PQC negotiation support.
+Implemented: authenticated FastAPI reference boundary with per-token scopes, fail-closed deployment configuration, durable local evaluations/observations, fixture-only execution, inspection, reconciliation and synthetic evidence routes. See `docs/implementation/API.md`; production identity, tenant isolation and live adapters remain deployment work.
+
+1. Add cryptographic inventory/migration records without claiming real PQC negotiation support.
 
 ## Out of scope for the first release
 

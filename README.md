@@ -28,6 +28,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
 - A fixture execution receipt, explicit reconciliation and a standalone evidence verifier.
 - A versioned institutional ledger reader contract and configurable reconciliation rules whose full snapshots are included in signed evidence and independently re-evaluated.
+- A scope-checked FastAPI reference service for evaluation, fixture execution, observations, state inspection, reconciliation and evidence verification.
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
@@ -102,6 +103,14 @@ authenticate the source or connect to a provider.
 
 Example: `settlement-divergence` reports pre-execution `decision: GO`, but final `assurance_outcome: ABSTAIN`, `network_finality: true`, `reconciliation_status: MISMATCHED` and `institutional_settlement: false`. Every `run-all` JSON document includes the complete signed bundle and can be verified without rerunning the scenario.
 
+## Local API
+
+The repository includes an authenticated, scope-checked FastAPI reference API.
+Its execution route is wired only to the fixture adapter. Configure a bearer
+token and trusted mandate public key before starting it; see [API setup and
+boundaries](docs/implementation/API.md). The API is for local integration
+development and is not deployed by the static Vercel workspace.
+
 ## Scenarios
 
 | Scenario | Expected behavior |
@@ -118,13 +127,14 @@ Example: `settlement-divergence` reports pre-execution `decision: GO`, but final
 
 An adapter should accept an immutable, validated intent and idempotency key, return a typed receipt, preserve unknown outcomes, and report its own finality semantics. A separate observation source should report external state with source identity, timestamp, freshness and provenance. Map external data into the versioned contracts in `schemas/`; do not make the fixture adapter appear to be a vendor integration.
 
-This repository does not yet provide a production API, authentication layer, live adapter, distributed reservation service, durable event store, human-approval workflow, or institution-specific policy pack. Do not expose it as an unauthenticated execution service.
+This repository does not provide a production API identity layer, live adapter, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The local API uses static bearer tokens and caller-supplied economic snapshots; do not expose it as a production financial service.
 
 When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.
 
 The lifecycle log's ordering, duplicate-event, and transition semantics are documented in [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
 The fixture gateway sequence and its persistence boundaries are documented in [Execution gateway](docs/implementation/EXECUTION_GATEWAY.md).
 The ledger adapter boundary and reconciliation semantics are documented in [Ledger reconciliation](docs/implementation/RECONCILIATION.md).
+API endpoints, token scopes and development security boundaries are documented in [Authenticated reference API](docs/implementation/API.md).
 
 ## Independently verifying evidence
 

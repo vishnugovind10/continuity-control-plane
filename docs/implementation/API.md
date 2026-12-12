@@ -1,0 +1,55 @@
+# Authenticated reference API
+
+The FastAPI app exposes the local engine for integration work. Run it on a
+trusted development machine after configuring bearer credentials and the
+trusted mandate signer key:
+
+```powershell
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify"]}}'
+$env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
+$env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
+uvicorn continuity.api:app --host 127.0.0.1 --port 8000
+```
+
+Generate a random development token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+The configured private signing key must remain with the approval signer; only
+the public key is configured on the API. The app has no default credential: if
+environment settings are missing or invalid, operational requests return
+`503`. `/health` is the only unauthenticated route.
+
+All operational routes require `Authorization: Bearer <token>`. Credentials
+receive explicit scopes, checked on every route:
+
+| Scope | Routes |
+| --- | --- |
+| `evaluate` | `POST /v1/intents/evaluate` |
+| `execute` | `POST /v1/intents/execute` |
+| `observe` | `POST /v1/observations` |
+| `inspect` | `GET /v1/intents/{intent_id}/state`, `GET /v1/decisions/{intent_id}` |
+| `reconcile` | `POST /v1/reconciliations` |
+| `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
+| `evidence:verify` | `POST /v1/evidence/verify` |
+
+Missing or invalid credentials return `401`; a credential without the route's
+scope returns `403`; an idempotency or observation ID conflict returns `409`.
+OpenAPI documentation is available at `/docs` and `/openapi.json`.
+
+`POST /v1/intents/evaluate` stores the latest decision for the intent.
+`POST /v1/intents/execute` runs only the built-in fixture adapter and records
+its lifecycle and receipt in the configured SQLite store. The API accepts
+economic snapshot fields in the request and observations through
+`POST /v1/observations`; those values are caller-supplied assertions in this
+reference deployment. Reconciliation accepts a typed ledger entry and uses
+stored observations for the intent resource and domain. Evidence retrieval is
+limited to the checked-in synthetic scenarios; the API does not persist
+arbitrary evidence bundles created by reconciliation requests.
+
+This is development authentication, not institutional identity. Bearer tokens
+are static, have no expiry or automatic rotation, and are held in process
+configuration. The API has no tenant isolation, rate limiting, audit identity,
+OIDC/JWT issuer validation, key rotation service or network policy. The API
+does not load real provider adapters. Do not expose it as a production
+financial execution service. A production deployment must supply an
+institution-controlled authorization and snapshot service, managed secrets,
+transport security, request limits, audit identity, tenant boundaries and
+approved operational controls. No CORS origins are enabled by this app.
