@@ -50,6 +50,7 @@ from continuity.models import (
     EvidenceBundle,
     ExecutionReceipt,
     ExecutionRecord,
+    ExecutionStatus,
     InstitutionalLedgerEntry,
     Intent,
     Mandate,
@@ -644,6 +645,20 @@ def test_intent_evidence_references_must_be_nonempty_and_unique() -> None:
         Intent.model_validate({**intent.model_dump(), "evidence_refs": [" "]})
 
 
+def test_execution_receipts_use_only_canonical_statuses() -> None:
+    intent, _ = _base("receipt-status-contract")
+    receipt = fixture_execute(intent, "receipt-status-contract-key")
+    assert receipt.status == ExecutionStatus.CONFIRMED
+    for status in ("SUBMITTED", "PENDING", "PARTIAL", "UNKNOWN", "FAILED", "REJECTED"):
+        assert ExecutionReceipt.model_validate(
+            {**receipt.model_dump(), "status": status}
+        ).status == ExecutionStatus(status)
+    with pytest.raises(ValueError, match="status"):
+        ExecutionReceipt.model_validate({**receipt.model_dump(), "status": "SETTLED"})
+    with pytest.raises(ValueError, match="schema_version"):
+        ExecutionReceipt.model_validate({**receipt.model_dump(), "schema_version": "1.0"})
+
+
 def test_checked_in_json_schemas_match_domain_contracts() -> None:
     schemas = {
         "intent.schema.json": Intent,
@@ -769,6 +784,54 @@ def test_lifecycle_store_is_durable_ordered_and_replay_safe(tmp_path: Path) -> N
 
     reopened = LifecycleStore(path)
     assert reopened.events("intent-1") == (validated, authorized)
+
+
+def test_lifecycle_store_migrates_legacy_provider_receipt_status(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-execution-record.sqlite3"
+    intent, _ = _base("legacy-receipt-migration")
+    idempotency_key = "legacy-receipt-migration-key"
+    receipt = fixture_execute(intent, idempotency_key).model_copy(
+        update={"status": ExecutionStatus.PARTIAL}
+    )
+    decision = Decision(
+        decision_id=f"decision-{intent.intent_id}",
+        intent_id=intent.intent_id,
+        outcome=DecisionKind.ABSTAIN,
+        reason_codes=("EXECUTION_OUTCOME_UNKNOWN",),
+        evaluated_at=NOW,
+        expires_at=intent.expires_at,
+    )
+    record = ExecutionRecord(
+        intent_id=intent.intent_id,
+        idempotency_key=idempotency_key,
+        state="EXECUTION_UNKNOWN",
+        decision=decision,
+        receipt=receipt,
+        recorded_at=NOW,
+    )
+    legacy = record.model_dump(mode="json")
+    legacy["schema_version"] = "1.0"
+    legacy["receipt"]["schema_version"] = "1.0"
+    legacy["receipt"]["status"] = "provider-queued"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE execution_records (intent_id TEXT PRIMARY KEY, "
+            "idempotency_key TEXT NOT NULL UNIQUE, record_json TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO execution_records VALUES (?, ?, ?)",
+            (intent.intent_id, idempotency_key, json.dumps(legacy)),
+        )
+
+    upgraded = LifecycleStore(path)
+    migrated = upgraded.execution_record(intent.intent_id)
+    upgraded.close()
+    assert migrated is not None
+    assert migrated.schema_version == "2.0"
+    assert migrated.receipt is not None
+    assert migrated.receipt.schema_version == "2.0"
+    assert migrated.receipt.status == ExecutionStatus.UNKNOWN
+    assert migrated.receipt.provider_status == "provider-queued"
 
 
 def test_lifecycle_hash_chain_detects_event_tampering(tmp_path: Path) -> None:
@@ -1559,8 +1622,13 @@ def test_execution_gateway_retains_partial_receipt_as_unknown_without_retry() ->
 
         def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
             self.calls += 1
-            return fixture_execute(intent, idempotency_key).model_copy(
-                update={"status": "PARTIAL", "amount": intent.amount / 2}
+            receipt = fixture_execute(intent, idempotency_key)
+            return ExecutionReceipt.model_validate(
+                {
+                    **receipt.model_dump(mode="json"),
+                    "status": "PARTIAL",
+                    "amount": str(intent.amount / 2),
+                }
             )
 
     adapter = PartialAdapter()

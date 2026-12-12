@@ -22,6 +22,7 @@ from continuity.models import (
     CryptoOwnershipRequestStatus,
     Decision,
     ExecutionRecord,
+    ExecutionStatus,
     Intent,
     Observation,
     StateEvent,
@@ -116,6 +117,48 @@ class LifecycleStore:
             previous_hash = expected_hash
         return True
 
+    @staticmethod
+    def _migrate_execution_record_versions(connection: sqlite3.Connection) -> None:
+        """Upgrade persisted v1 receipts without mistaking vendor statuses for outcomes."""
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            rows = connection.execute(
+                "SELECT intent_id,record_json FROM execution_records"
+            ).fetchall()
+            known_statuses = {status.value for status in ExecutionStatus}
+            for row in rows:
+                document = json.loads(row["record_json"])
+                version = document.get("schema_version", "1.0")
+                if version == "2.0":
+                    continue
+                if version != "1.0":
+                    raise LifecycleIntegrityError("unsupported persisted execution record version")
+                receipt = document.get("receipt")
+                if receipt is not None:
+                    raw_status = receipt.get("status")
+                    if not isinstance(raw_status, str) or not raw_status.strip():
+                        raise LifecycleIntegrityError("persisted execution receipt has no status")
+                    if raw_status not in known_statuses:
+                        if len(raw_status) > 128:
+                            raise LifecycleIntegrityError(
+                                "persisted provider status exceeds migration limit"
+                            )
+                        receipt["provider_status"] = raw_status
+                        receipt["status"] = ExecutionStatus.UNKNOWN.value
+                    receipt["schema_version"] = "2.0"
+                document["schema_version"] = "2.0"
+                encoded = json.dumps(
+                    document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                )
+                connection.execute(
+                    "UPDATE execution_records SET record_json=? WHERE intent_id=?",
+                    (encoded, row["intent_id"]),
+                )
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+
     @_serialized
     def chain_head(self) -> str:
         """Return the current chain head; store it outside this database as an anchor."""
@@ -180,6 +223,7 @@ class LifecycleStore:
                 "intent_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, "
                 "record_json TEXT NOT NULL)"
             )
+            self._migrate_execution_record_versions(connection)
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS reservations ("
                 "key TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE, amount TEXT NOT NULL, "

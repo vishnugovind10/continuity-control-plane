@@ -23,7 +23,7 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "b4d5cf2d8c24554b6889549102345a3c23d4842af07d0b9c040b605c0bfb23bf",
+    "content_sha256": "586becf7b8b3095aba0b40b99951390dc510bc218765feaf8a2ab229a06a1989",
     "decision": {
       "decision_id": "decision-intent-settlement-divergence",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -43,7 +43,8 @@
       "intent_id": "intent-settlement-divergence",
       "network_finality": true,
       "observed_at": "2026-01-01T00:00:00Z",
-      "schema_version": "1.0",
+      "provider_status": null,
+      "schema_version": "2.0",
       "status": "CONFIRMED"
     },
     "intent": {
@@ -134,8 +135,8 @@
       "schema_version": "2.0",
       "status": "MISMATCHED"
     },
-    "schema_version": "1.0",
-    "signature": "32394617eadb0f3f5b7eb2d9e5e9874a9c9d4eb1237283b27da37fd824e5ac4a4c9ffa091b9284aaa62ddc90f5aaeba1d639df7bca0ec988b939dc6a0effe303",
+    "schema_version": "2.0",
+    "signature": "51a141ee0b3d39c49f28697676bcfc478eb6e373e97d633388026ab900e68590710db41c96adc1012e047826d07e7426101d0251831dabb338d7554889181404",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

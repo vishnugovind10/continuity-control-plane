@@ -87,7 +87,7 @@
       }
     ],
     "reconciliation": null,
-    "schema_version": "1.0",
+    "schema_version": "2.0",
     "signature": "d9d4cff1cdefe4d5055d097805417b6971528d6a613a3f13c02d690a9d0413f4d6714f4663c1db0714cb4c306511b3291fd1f9e9da46f732d1d38da4c6266a09",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"

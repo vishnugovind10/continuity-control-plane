@@ -86,6 +86,34 @@ def test_http_execution_adapter_rejects_insecure_remote_configuration() -> None:
         HttpJsonExecutionAdapter("https://provider.example/execute", "token\nInjected: yes")
 
 
+def test_http_execution_adapter_preserves_unrecognized_status_as_unknown() -> None:
+    intent, _ = _base("http-adapter-status")
+    response = {
+        "execution_id": "provider-receipt-status",
+        "intent_id": intent.intent_id,
+        "idempotency_key": "http-status-key",
+        "status": "SETTLED",
+        "beneficiary": intent.beneficiary,
+        "asset": intent.asset,
+        "amount": str(intent.amount),
+        "network_finality": True,
+        "observed_at": NOW.isoformat(),
+    }
+    server, thread = _server(body=json.dumps(response).encode())
+    try:
+        adapter = HttpJsonExecutionAdapter(
+            f"http://127.0.0.1:{server.server_port}/execute", "local-token"
+        )
+        receipt = adapter.execute(intent, "http-status-key")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert receipt.status == "UNKNOWN"
+    assert receipt.provider_status == "SETTLED"
+
+
 def test_http_execution_adapter_does_not_follow_redirects_or_accept_oversized_body() -> None:
     intent, _ = _base("http-adapter-errors")
     redirect, redirect_thread = _server(status=307, location="/other")

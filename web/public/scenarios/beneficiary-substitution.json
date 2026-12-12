@@ -22,7 +22,7 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "32da6df8c07f9fb22eefcdbfa40d5d68a84eac845761e360f2d11eeed68846fa",
+    "content_sha256": "7bf3a275f701846a1ab734981f02f0caf8ba7ee2d9998b7bbb8271d191f75a03",
     "decision": {
       "decision_id": "decision-intent-beneficiary-substitution",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -42,7 +42,8 @@
       "intent_id": "intent-beneficiary-substitution",
       "network_finality": true,
       "observed_at": "2026-01-01T00:00:00Z",
-      "schema_version": "1.0",
+      "provider_status": null,
+      "schema_version": "2.0",
       "status": "CONFIRMED"
     },
     "intent": {
@@ -132,8 +133,8 @@
       "schema_version": "2.0",
       "status": "MISMATCHED"
     },
-    "schema_version": "1.0",
-    "signature": "48f5de69bc88070668b17377c7c8c2aa01033e5b821d965ca2c696f4d9e2c507c735e4dfcfbffb2e93201e22c2f5036c68959c26b9f05b585bc4bd169884f403",
+    "schema_version": "2.0",
+    "signature": "b97a907e61a60f7c6197881b1dc4efffe74adaa082f967f90842a57f48f22ab8092934a0dada39f71227743deee6c077d38758babdefd1184d4d420a6ade9f0a",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

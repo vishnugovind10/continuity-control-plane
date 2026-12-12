@@ -16,6 +16,8 @@ This version is a local, deterministic reference engine. It demonstrates the con
 
 All models reject unknown fields and carry `schema_version`. Amounts use decimal strings/decimal values, never binary floating point. Timestamps must carry timezone information at integration boundaries.
 
+Execution receipt schema 2.0 adds a closed status vocabulary and optional `provider_status` for the adapter's source value. `ExecutionRecord` and `EvidenceBundle` are also schema 2.0 because they contain receipts. Adapters normalize provider outcomes to `SUBMITTED`, `PENDING`, `PARTIAL`, `UNKNOWN`, `CONFIRMED`, `FAILED` or `REJECTED`. Only `CONFIRMED` produces a confirmed gateway record, and only `FAILED` produces a failed record; every other value remains unresolved. `SETTLED` is deliberately not an execution-receipt status because settlement is a separate institutional state. The generic HTTP adapter and SQLite migration preserve unrecognized string statuses in `provider_status` and normalize them to `UNKNOWN`. Evidence schema 1.0 bundles are rejected rather than reinterpreted; persisted SQLite execution records are migrated on open.
+
 Intent party, resource, action, asset, unit, domain, type and correlation fields must contain non-whitespace text and are capped at 256 characters. Evidence references must be unique, non-whitespace values of at most 512 characters, with no more than 128 references per intent. The JSON Schema publishes the structural length and count bounds; runtime validation also rejects whitespace-only values and duplicate references.
 
 ## Decisions and failure semantics

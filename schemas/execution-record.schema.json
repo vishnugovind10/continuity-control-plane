@@ -3,28 +3,9 @@
     "Decision": {
       "additionalProperties": false,
       "properties": {
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
-        },
         "decision_id": {
           "title": "Decision Id",
           "type": "string"
-        },
-        "intent_id": {
-          "title": "Intent Id",
-          "type": "string"
-        },
-        "outcome": {
-          "$ref": "#/$defs/DecisionKind"
-        },
-        "reason_codes": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Reason Codes",
-          "type": "array"
         },
         "evaluated_at": {
           "format": "date-time",
@@ -36,9 +17,28 @@
           "title": "Expires At",
           "type": "string"
         },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/DecisionKind"
+        },
         "policy_version": {
           "default": "local-reference-v1",
           "title": "Policy Version",
+          "type": "string"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
           "type": "string"
         }
       },
@@ -66,35 +66,6 @@
     "ExecutionReceipt": {
       "additionalProperties": false,
       "properties": {
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
-        },
-        "execution_id": {
-          "title": "Execution Id",
-          "type": "string"
-        },
-        "intent_id": {
-          "title": "Intent Id",
-          "type": "string"
-        },
-        "idempotency_key": {
-          "title": "Idempotency Key",
-          "type": "string"
-        },
-        "status": {
-          "title": "Status",
-          "type": "string"
-        },
-        "beneficiary": {
-          "title": "Beneficiary",
-          "type": "string"
-        },
-        "asset": {
-          "title": "Asset",
-          "type": "string"
-        },
         "amount": {
           "anyOf": [
             {
@@ -106,6 +77,26 @@
           ],
           "title": "Amount"
         },
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "beneficiary": {
+          "title": "Beneficiary",
+          "type": "string"
+        },
+        "execution_id": {
+          "title": "Execution Id",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "title": "Idempotency Key",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
         "network_finality": {
           "title": "Network Finality",
           "type": "boolean"
@@ -114,6 +105,27 @@
           "format": "date-time",
           "title": "Observed At",
           "type": "string"
+        },
+        "provider_status": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider Status"
+        },
+        "schema_version": {
+          "default": "2.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExecutionStatus"
         }
       },
       "required": [
@@ -139,28 +151,33 @@
       ],
       "title": "ExecutionRecordState",
       "type": "string"
+    },
+    "ExecutionStatus": {
+      "enum": [
+        "SUBMITTED",
+        "PENDING",
+        "PARTIAL",
+        "UNKNOWN",
+        "CONFIRMED",
+        "FAILED",
+        "REJECTED"
+      ],
+      "title": "ExecutionStatus",
+      "type": "string"
     }
   },
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
-    },
-    "intent_id": {
-      "title": "Intent Id",
-      "type": "string"
+    "decision": {
+      "$ref": "#/$defs/Decision"
     },
     "idempotency_key": {
       "title": "Idempotency Key",
       "type": "string"
     },
-    "state": {
-      "$ref": "#/$defs/ExecutionRecordState"
-    },
-    "decision": {
-      "$ref": "#/$defs/Decision"
+    "intent_id": {
+      "title": "Intent Id",
+      "type": "string"
     },
     "receipt": {
       "anyOf": [
@@ -177,6 +194,14 @@
       "format": "date-time",
       "title": "Recorded At",
       "type": "string"
+    },
+    "schema_version": {
+      "default": "2.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/ExecutionRecordState"
     }
   },
   "required": [

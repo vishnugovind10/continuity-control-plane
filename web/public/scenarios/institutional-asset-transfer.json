@@ -20,7 +20,7 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "ef064f90937cbc8e51bea4992bfc432f045e78e14cf529287392e2ba86c01ccf",
+    "content_sha256": "ac4f38e9d421419db0919e35b9a6ec99d434875d7cf3fe601868c99557adf664",
     "decision": {
       "decision_id": "decision-intent-institutional-asset-transfer",
       "evaluated_at": "2026-01-01T12:00:00Z",
@@ -40,7 +40,8 @@
       "intent_id": "intent-institutional-asset-transfer",
       "network_finality": true,
       "observed_at": "2026-01-01T00:00:00Z",
-      "schema_version": "1.0",
+      "provider_status": null,
+      "schema_version": "2.0",
       "status": "CONFIRMED"
     },
     "intent": {
@@ -128,8 +129,8 @@
       "schema_version": "2.0",
       "status": "MATCHED"
     },
-    "schema_version": "1.0",
-    "signature": "241f8c22552723aa3b49d5b0b722da0be58e7f575ca657e3162b95a1291c18d85568c9b0b3907da3b0b263d037b0125648f7f436ae128d9f7aed4abe4156fc0c",
+    "schema_version": "2.0",
+    "signature": "ff55543018c51f3acf1c64e57a2d0ba60ae87920e687dfc5d12ef4e1f6f395c56772a2ff921bf5e99f16fe5200a9ec5be6817551819dac7fb709fc89143b7706",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

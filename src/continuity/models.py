@@ -113,16 +113,34 @@ class SignatureEnvelope(StrictModel):
     signature: str
 
 
+class ExecutionStatus(StrEnum):
+    SUBMITTED = "SUBMITTED"
+    PENDING = "PENDING"
+    PARTIAL = "PARTIAL"
+    UNKNOWN = "UNKNOWN"
+    CONFIRMED = "CONFIRMED"
+    FAILED = "FAILED"
+    REJECTED = "REJECTED"
+
+
 class ExecutionReceipt(StrictModel):
+    schema_version: str = "2.0"
     execution_id: str
     intent_id: str
     idempotency_key: str
-    status: str
+    status: ExecutionStatus
+    provider_status: str | None = Field(default=None, max_length=128)
     beneficiary: str
     asset: str
     amount: Decimal
     network_finality: bool
     observed_at: datetime
+
+    @model_validator(mode="after")
+    def require_supported_schema_version(self) -> ExecutionReceipt:
+        if self.schema_version != "2.0":
+            raise ValueError("unsupported execution receipt schema_version")
+        return self
 
 
 class ExecutionRecordState(StrEnum):
@@ -133,12 +151,19 @@ class ExecutionRecordState(StrEnum):
 
 
 class ExecutionRecord(StrictModel):
+    schema_version: str = "2.0"
     intent_id: str
     idempotency_key: str
     state: ExecutionRecordState
     decision: Decision
     receipt: ExecutionReceipt | None = None
     recorded_at: datetime
+
+    @model_validator(mode="after")
+    def require_supported_schema_version(self) -> ExecutionRecord:
+        if self.schema_version != "2.0":
+            raise ValueError("unsupported execution record schema_version")
+        return self
 
     @model_validator(mode="after")
     def validate_record_bindings(self) -> ExecutionRecord:
@@ -420,6 +445,7 @@ class Reconciliation(StrictModel):
 
 
 class EvidenceBundle(StrictModel):
+    schema_version: str = "2.0"
     bundle_id: str
     intent: Intent
     mandate_id: str
@@ -434,3 +460,9 @@ class EvidenceBundle(StrictModel):
     signature_algorithm: str = "ed25519"
     signer_public_key: str
     signature: str
+
+    @model_validator(mode="after")
+    def require_supported_schema_version(self) -> EvidenceBundle:
+        if self.schema_version != "2.0":
+            raise ValueError("unsupported evidence bundle schema_version")
+        return self

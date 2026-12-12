@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from continuity.gateway import ExecutionAdapter
-from continuity.models import ExecutionReceipt, Intent
+from continuity.models import ExecutionReceipt, ExecutionStatus, Intent
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -103,4 +103,13 @@ class HttpJsonExecutionAdapter(ExecutionAdapter):
             raise
         if len(payload) > self.max_response_bytes:
             raise ValueError("execution provider response exceeded the configured size limit")
-        return ExecutionReceipt.model_validate_json(payload)
+        response_document = json.loads(payload)
+        if not isinstance(response_document, dict):
+            raise ValueError("execution provider response must be a JSON object")
+        provider_status = response_document.get("status")
+        if isinstance(provider_status, str) and provider_status not in {
+            status.value for status in ExecutionStatus
+        }:
+            response_document["provider_status"] = provider_status
+            response_document["status"] = ExecutionStatus.UNKNOWN.value
+        return ExecutionReceipt.model_validate(response_document)
