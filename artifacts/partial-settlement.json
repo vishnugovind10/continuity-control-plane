@@ -1,0 +1,155 @@
+{
+  "assurance_outcome": "ABSTAIN",
+  "assurance_reason_codes": [
+    "EXECUTION_PARTIAL",
+    "INSTITUTIONAL_SETTLEMENT_PARTIAL"
+  ],
+  "decision": "ABSTAIN",
+  "evidence_bundle": {
+    "bundle_id": "bundle-intent-partial-settlement",
+    "claims": {
+      "authorised_intent_sha256": "6512af175bd3212c98ac2af00a1a2e2a1d9b7a11a4c9bed3a6877153e5f192ea",
+      "institutional_ledger_amount": "12.5",
+      "institutional_ledger_beneficiary": "beneficiary-1",
+      "institutional_ledger_entry": {
+        "amount": "12.5",
+        "asset": "TOK",
+        "beneficiary": "beneficiary-1",
+        "intent_id": "intent-partial-settlement",
+        "ledger_entry_id": "ledger-partial-settlement",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "schema_version": "1.0",
+        "source": "independent-institutional-ledger",
+        "status": "PARTIAL"
+      }
+    },
+    "content_sha256": "881d5f3a1dc3ddf55ef62f14bebe9a016fff6e737baa8f0b23d72cccaa9283bd",
+    "decision": {
+      "decision_id": "decision-intent-partial-settlement",
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "expires_at": "2026-01-01T13:00:00Z",
+      "intent_id": "intent-partial-settlement",
+      "outcome": "ABSTAIN",
+      "policy_version": "local-reference-v1",
+      "reason_codes": [
+        "EXECUTION_OUTCOME_UNKNOWN"
+      ],
+      "schema_version": "1.0"
+    },
+    "execution": {
+      "amount": "12.5",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "execution_id": "exec-partial-settlement",
+      "idempotency_key": "partial-settlement",
+      "intent_id": "intent-partial-settlement",
+      "network_finality": true,
+      "observed_at": "2026-01-01T00:00:00Z",
+      "provider_status": null,
+      "schema_version": "2.0",
+      "status": "PARTIAL"
+    },
+    "intent": {
+      "action": "transfer",
+      "amount": "25",
+      "asset": "TOK",
+      "beneficiary": "beneficiary-1",
+      "correlation_id": "corr-partial-settlement",
+      "created_at": "2026-01-01T12:00:00Z",
+      "domain": "fixture-network",
+      "evidence_refs": [],
+      "expires_at": "2026-01-01T13:00:00Z",
+      "initiator": "agent-1",
+      "intent_id": "intent-partial-settlement",
+      "intent_type": "asset_transfer",
+      "resource_id": "wallet-1",
+      "schema_version": "1.0",
+      "unit": "TOK"
+    },
+    "mandate_id": "mandate-demo",
+    "mandate_signature": {
+      "algorithm": "ed25519",
+      "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+      "schema_version": "1.0",
+      "signature": "8c04434909fb6c8419479a31ba6ee21b8e119f5afef842a1138b5ae68e86eafa802c8e6b9cd7d360624d2ae236370ccd8c5f779b3da9455473eecd34d0e99f0c"
+    },
+    "mandate_snapshot": {
+      "actions": [
+        "transfer"
+      ],
+      "assets": [
+        "TOK"
+      ],
+      "counterparties": [
+        "beneficiary-1"
+      ],
+      "delegation_depth": 2,
+      "mandate_id": "mandate-demo",
+      "max_exposure": "100",
+      "max_transaction": "50",
+      "parent_mandate_id": null,
+      "resources": [
+        "wallet-1"
+      ],
+      "revoked": false,
+      "schema_version": "1.0",
+      "subject": "agent-1",
+      "valid_from": "2025-12-31T12:00:00Z",
+      "valid_until": "2026-01-02T12:00:00Z"
+    },
+    "observations": [
+      {
+        "fresh": true,
+        "observation_id": "obs-partial-settlement",
+        "observed_at": "2026-01-01T12:00:00Z",
+        "provenance": "independent-fixture-source",
+        "schema_version": "1.0",
+        "source": "fixture-observer",
+        "status": "FINALIZED",
+        "subject": "fixture-network"
+      }
+    ],
+    "reconciliation": {
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "institutional_settlement": false,
+      "intent_id": "intent-partial-settlement",
+      "ledger_entry_id": "ledger-partial-settlement",
+      "ledger_source": "independent-institutional-ledger",
+      "network_finality": true,
+      "reason_codes": [
+        "EXECUTION_PARTIAL",
+        "INSTITUTIONAL_SETTLEMENT_PARTIAL"
+      ],
+      "reconciliation_id": "recon-intent-partial-settlement-strict-ledger-settlement-ledger-partial-settlement",
+      "rules": {
+        "accepted_ledger_statuses": [
+          "SETTLED"
+        ],
+        "amount_tolerance": "0",
+        "max_clock_skew_seconds": 30,
+        "max_ledger_age_seconds": 300,
+        "max_observation_age_seconds": 60,
+        "minimum_observation_sources": 1,
+        "require_finality": true,
+        "rules_id": "strict-ledger-settlement",
+        "schema_version": "1.0"
+      },
+      "schema_version": "2.0",
+      "status": "PARTIALLY_MATCHED"
+    },
+    "schema_version": "2.0",
+    "signature": "85944fe9313f6d5bedf4c4ac9f51727f5606d5f9d74ed659bf4cc44c8aa149099e7d7b8382e745bad22f434dd3663d61b490b2152b5fe02c4c3e2edca1633c01",
+    "signature_algorithm": "ed25519",
+    "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
+  },
+  "evidence_integrity": "VERIFIED_INTEGRITY",
+  "execution_status": "PARTIAL",
+  "institutional_settlement": false,
+  "intent_id": "intent-partial-settlement",
+  "network_finality": true,
+  "reason_codes": [
+    "EXECUTION_OUTCOME_UNKNOWN"
+  ],
+  "reconciliation_status": "PARTIALLY_MATCHED",
+  "scenario": "partial-settlement"
+}

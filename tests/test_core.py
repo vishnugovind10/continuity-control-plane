@@ -143,6 +143,17 @@ def test_all_scenarios_are_reproducible_and_evidence_verifies() -> None:
     assert agent["delegation_escalation"] == "DELEGATION_PRIVILEGE_ESCALATION"
 
 
+def test_partial_settlement_scenario_preserves_execution_and_settlement_uncertainty() -> None:
+    result, bundle = run_scenario("partial-settlement")
+    assert result["decision"] == "ABSTAIN"
+    assert result["execution_status"] == "PARTIAL"
+    assert result["reconciliation_status"] == "PARTIALLY_MATCHED"
+    assert not result["institutional_settlement"]
+    assert result["evidence_integrity"] == "VERIFIED_INTEGRITY"
+    assert bundle.execution is not None
+    assert bundle.execution.amount * 2 == bundle.intent.amount
+
+
 def test_revoked_and_expired_mandates_are_rejected() -> None:
     intent, mandate = _base()
     assert (

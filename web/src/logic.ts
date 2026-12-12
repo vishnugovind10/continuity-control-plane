@@ -22,6 +22,7 @@ export const names = [
   "pqc-downgrade",
   "infrastructure-failure",
   "resource-action-authority",
+  "partial-settlement",
 ];
 
 export const displayNames: Record<string, string> = {
@@ -32,6 +33,7 @@ export const displayNames: Record<string, string> = {
   "pqc-downgrade": "Cryptographic downgrade",
   "infrastructure-failure": "Infrastructure recovery",
   "resource-action-authority": "Resource access check",
+  "partial-settlement": "Partial settlement",
 };
 
 export const counterparties = [
@@ -42,6 +44,7 @@ export const counterparties = [
   "Orion Infrastructure",
   "Harbor Ledger",
   "Aster Protocol",
+  "Cedar Trust",
 ];
 
 export const amounts = [
@@ -52,6 +55,7 @@ export const amounts = [
   "EUR 3.0m",
   "EUR 410k",
   "EUR 75k",
+  "EUR 125k",
 ];
 
 export const pretty = (value: string) =>

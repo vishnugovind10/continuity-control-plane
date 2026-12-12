@@ -32,7 +32,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - A scope-checked FastAPI reference service with credential-bound tenant stores for evaluation, fixture execution, observations, state inspection, reconciliation, evidence verification, and governed crypto inventory changes.
 - An OIDC JWT access-token verification option using issuer-pinned JWKS, audience and expiry checks, scope enforcement, and identity-provider tenant claims.
 - A versioned cryptographic inventory with revision-bound migration approvals and ownership handoffs, plus Ed25519-verified discovery report ingestion against configured source keys.
-- Seven machine-readable scenarios and five example profiles.
+- Eight machine-readable scenarios and five example profiles.
 - A shared-engine profile evaluator for bank, custodian, token issuer, infrastructure provider and autonomous-agent configurations. It exercises profile resource, action, asset, counterparty and exposure limits without dispatching an operation.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
@@ -110,6 +110,7 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 continuity list-scenarios
 continuity run-scenario settlement-divergence
+continuity run-scenario partial-settlement
 continuity run-all --output-dir artifacts
 continuity verify-evidence artifacts/institutional-asset-transfer.json
 continuity assess-crypto-inventory examples/crypto-inventory.json
@@ -153,6 +154,7 @@ integration development and is not deployed by the static Vercel workspace.
 | `institutional-asset-transfer` | Authorized fixture transfer, finality observation and matched institutional outcome |
 | `agentic-payment` | Shows a permitted action and rejects an aggregate institutional limit breach; includes counterparty, revocation and delegation escalation checks |
 | `settlement-divergence` | Network finality is retained while a different institutional beneficiary produces mismatch |
+| `partial-settlement` | Partial adapter receipt and matching ledger amount remain `PARTIALLY_MATCHED`; evidence does not claim settlement |
 | `beneficiary-substitution` | Execution receipt beneficiary differs from the authorized intent |
 | `pqc-downgrade` | Classical fallback violates a policy requiring modeled hybrid capability |
 | `infrastructure-failure` | Stale degraded observation leaves execution unresolved and abstains |

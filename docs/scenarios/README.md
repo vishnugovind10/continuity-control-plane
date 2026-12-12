@@ -9,6 +9,7 @@ Every value is synthetic and the fixed signing key is public test material. Thes
 | `institutional-asset-transfer` | Authorized baseline, fixture confirmation, fresh observation and matched reconciliation |
 | `agentic-payment` | Permitted payment; institution-wide exposure rejection; over-limit, unapproved counterparty, revocation and delegation escalation checks |
 | `settlement-divergence` | Finalized network result with different institutional ledger beneficiary |
+| `partial-settlement` | Partial adapter receipt and matching partial ledger amount; outcome remains `PARTIALLY_MATCHED` and unsettled |
 | `beneficiary-substitution` | Receipt changes the beneficiary relative to signed intent |
 | `pqc-downgrade` | Policy requiring modeled hybrid capability sees classical fallback |
 | `infrastructure-failure` | Degraded/stale provider state with unresolved execution; no retry is issued |

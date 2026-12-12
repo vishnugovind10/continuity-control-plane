@@ -18,6 +18,7 @@ from continuity.engine import (
 )
 from continuity.models import (
     DecisionKind,
+    ExecutionStatus,
     InstitutionalLedgerEntry,
     Intent,
     Mandate,
@@ -33,6 +34,7 @@ SCENARIOS = (
     "pqc-downgrade",
     "infrastructure-failure",
     "resource-action-authority",
+    "partial-settlement",
 )
 
 
@@ -107,6 +109,16 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
             receipt = fixture_execute(intent, name, beneficiary="substituted-beneficiary")
     elif name == "institutional-asset-transfer":
         receipt = fixture_execute(intent, name)
+    elif name == "partial-settlement":
+        receipt = fixture_execute(intent, name).model_copy(
+            update={"status": ExecutionStatus.PARTIAL, "amount": intent.amount / 2}
+        )
+        decision = decision.model_copy(
+            update={
+                "outcome": DecisionKind.ABSTAIN,
+                "reason_codes": ("EXECUTION_OUTCOME_UNKNOWN",),
+            }
+        )
     elif name == "infrastructure-failure":
         decision = decision.model_copy(
             update={
@@ -120,10 +132,16 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
             ledger_entry_id=f"ledger-{name}",
             source="independent-institutional-ledger",
             intent_id=intent.intent_id,
-            status="SETTLED",
+            status="PARTIAL" if name == "partial-settlement" else "SETTLED",
             beneficiary=ledger_beneficiary,
             asset=intent.asset,
-            amount=Decimal("24") if name == "settlement-divergence" else intent.amount,
+            amount=(
+                Decimal("24")
+                if name == "settlement-divergence"
+                else intent.amount / 2
+                if name == "partial-settlement"
+                else intent.amount
+            ),
             observed_at=NOW,
         )
         if receipt
@@ -152,7 +170,13 @@ def run_scenario(name: str) -> tuple[dict[str, object], object]:
         reconciliation=reconciliation,
         ledger_entry=ledger_entry,
         ledger_beneficiary=ledger_beneficiary if receipt else None,
-        ledger_amount=(Decimal("24") if name == "settlement-divergence" else intent.amount)
+        ledger_amount=(
+            Decimal("24")
+            if name == "settlement-divergence"
+            else intent.amount / 2
+            if name == "partial-settlement"
+            else intent.amount
+        )
         if receipt
         else None,
     )

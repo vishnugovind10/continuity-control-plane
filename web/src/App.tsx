@@ -190,7 +190,7 @@ function App() {
         <div className="side-foot">
           <span className="live-dot" /> Synthetic reference
           <br />
-          <small>7 signed scenario fixtures</small>
+          <small>8 signed scenario fixtures</small>
         </div>
       </aside>
       <main className="main">
