@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   amounts,
   counterparties,
@@ -81,6 +81,8 @@ function App() {
     [modal, setModal] = useState(false),
     [notice, setNotice] = useState(""),
     [scenarioChoice, setScenarioChoice] = useState("settlement-divergence");
+  const exploreButtonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     Promise.all(
       names.map((n) =>
@@ -95,6 +97,41 @@ function App() {
         setNotice("Scenario files could not be loaded. Refresh to retry."),
       );
   }, []);
+  useEffect(() => {
+    if (!modal) return;
+    const dialog = dialogRef.current;
+    const focusableSelector =
+      'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+    const focusable = () =>
+      Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []);
+
+    dialog?.querySelector<HTMLSelectElement>('select[name="scenario"]')?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setModal(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const items = focusable();
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      exploreButtonRef.current?.focus();
+    };
+  }, [modal]);
   const selectedScenario = data.find((x) => x.scenario === selected);
   const stateCounts = useMemo(
     () => ({
@@ -130,7 +167,7 @@ function App() {
     );
   };
   return (
-    <div className="app-shell">
+    <div className="app-shell" inert={modal}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">╱╱</span>
@@ -163,7 +200,11 @@ function App() {
             Synthetic workspace
           </div>
           <div className="top-actions">
-            <button className="primary" onClick={() => setModal(true)}>
+            <button
+              ref={exploreButtonRef}
+              className="primary"
+              onClick={() => setModal(true)}
+            >
               Explore a scenario <Arrow />
             </button>
           </div>
@@ -402,7 +443,15 @@ function App() {
             if (e.target === e.currentTarget) setModal(false);
           }}
         >
-          <form className="modal" onSubmit={exploreScenario}>
+          <form
+            ref={dialogRef}
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scenario-dialog-title"
+            aria-describedby="scenario-dialog-description"
+            onSubmit={exploreScenario}
+          >
             <button
               type="button"
               className="modal-close"
@@ -411,8 +460,8 @@ function App() {
             >
               ×
             </button>
-            <h2>Explore a reference scenario</h2>
-            <p>
+            <h2 id="scenario-dialog-title">Explore a reference scenario</h2>
+            <p id="scenario-dialog-description">
               Open a saved, deterministic example with its assurance results and
               evidence. This does not submit a transaction.
             </p>
@@ -481,6 +530,8 @@ function OperationTable({
               <tr
                 key={s.scenario}
                 className={selected === s.scenario ? "selected" : ""}
+                aria-label={`Select ${displayNames[s.scenario]} scenario`}
+                aria-selected={selected === s.scenario}
                 onClick={() => onSelect(s.scenario)}
                 tabIndex={0}
                 onKeyDown={(e) => {

@@ -30,6 +30,13 @@ select {
 button {
   cursor: pointer;
 }
+:where(button, a, input, select, [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+tr[tabindex="0"]:focus-visible {
+  outline-offset: -2px;
+}
 .app-shell {
   min-height: 100vh;
 }
