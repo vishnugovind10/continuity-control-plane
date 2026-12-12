@@ -1533,6 +1533,102 @@ def test_lifecycle_store_serializes_competing_execution_reservations(tmp_path: P
     assert sorted(results) == [False, True]
 
 
+def test_lifecycle_store_serializes_institutional_exposure_reservations(tmp_path: Path) -> None:
+    store = LifecycleStore(tmp_path / "exposure-store.sqlite3")
+    intents = tuple(_base(f"exposure-reserve-{name}")[0] for name in ("a", "b"))
+    intents = tuple(intent.model_copy(update={"amount": Decimal("60")}) for intent in intents)
+    generations = {}
+    for intent in intents:
+        generations[intent.intent_id] = store.claim_execution(
+            intent.intent_id,
+            f"key-{intent.intent_id}",
+            f"hash-{intent.intent_id}",
+            now=NOW,
+            stale_after=timedelta(minutes=2),
+        )
+        store.append(
+            StateEvent(
+                event_id=f"{intent.intent_id}:VALIDATED",
+                intent_id=intent.intent_id,
+                correlation_id=intent.correlation_id,
+                previous_state="CREATED",
+                next_state="VALIDATED",
+                occurred_at=NOW,
+                source="test-engine",
+            )
+        )
+        store.append(
+            StateEvent(
+                event_id=f"{intent.intent_id}:AUTHORIZED",
+                intent_id=intent.intent_id,
+                correlation_id=intent.correlation_id,
+                previous_state="VALIDATED",
+                next_state="AUTHORIZED",
+                occurred_at=NOW,
+                source="test-engine",
+            )
+        )
+
+    def reserve(intent: Intent) -> str:
+        event = StateEvent(
+            event_id=f"{intent.intent_id}:RESERVED",
+            intent_id=intent.intent_id,
+            correlation_id=intent.correlation_id,
+            previous_state="AUTHORIZED",
+            next_state="RESERVED",
+            occurred_at=NOW,
+            source="test-engine",
+        )
+        try:
+            return "reserved" if store.reserve_and_append(
+                f"key-{intent.intent_id}",
+                intent,
+                Decimal("1000"),
+                event,
+                now=NOW,
+                expires_at=NOW + timedelta(minutes=1),
+                claim_generation=generations[intent.intent_id],
+                current_exposure=Decimal("0"),
+                institutional_limit=Decimal("100"),
+            ) else "balance-rejected"
+        except ValueError as error:
+            assert str(error) == "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"
+            return "exposure-rejected"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(reserve, intents))
+    assert sorted(results) == ["exposure-rejected", "reserved"]
+
+
+def test_gateway_rejects_a_second_agent_after_exposure_is_reserved() -> None:
+    first_intent, mandate = _base("agent-exposure-first")
+    second_intent, _ = _base("agent-exposure-second")
+    first_intent = first_intent.model_copy(update={"amount": Decimal("30")})
+    second_intent = second_intent.model_copy(update={"amount": Decimal("30")})
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("61" * 32))
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        current_exposure=Decimal("0"),
+        institutional_limit=Decimal("50"),
+        available_balance=Decimal("100"),
+        observation_fresh=True,
+    )
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        lifecycle=LifecycleStore(),
+    )
+
+    first = gateway.execute(first_intent, "agent-exposure-first-key")
+    second = gateway.execute(second_intent, "agent-exposure-second-key")
+
+    assert first.state == "CONFIRMED"
+    assert second.state == "REJECTED"
+    assert second.decision.reason_codes == ("INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED",)
+
+
 def test_lifecycle_store_expires_only_unsubmitted_reservations() -> None:
     store = LifecycleStore()
     intent, _ = _base("expire-reservation")

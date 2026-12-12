@@ -401,15 +401,30 @@ class ExecutionGateway:
         reserved_event = self._event_record(
             intent, "AUTHORIZED", "RESERVED", "execution-gateway:reservation"
         )
-        if not self.lifecycle.reserve_and_append(
-            idempotency_key,
-            intent,
-            snapshot.available_balance,
-            reserved_event,
-            now=reservation_time,
-            expires_at=reservation_expiry,
-            claim_generation=claim_generation,
-        ):
+        try:
+            reserved = self.lifecycle.reserve_and_append(
+                idempotency_key,
+                intent,
+                snapshot.available_balance,
+                reserved_event,
+                now=reservation_time,
+                expires_at=reservation_expiry,
+                claim_generation=claim_generation,
+                current_exposure=snapshot.current_exposure,
+                institutional_limit=snapshot.institutional_limit,
+            )
+        except ValueError as error:
+            if str(error) != "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED":
+                raise
+            denied = decision.model_copy(
+                update={
+                    "outcome": DecisionKind.NO_GO,
+                    "reason_codes": ("INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED",),
+                    "evaluated_at": self.clock(),
+                }
+            )
+            return self._reject(intent, idempotency_key, denied, claim_generation)
+        if not reserved:
             denied = decision.model_copy(
                 update={
                     "outcome": DecisionKind.NO_GO,

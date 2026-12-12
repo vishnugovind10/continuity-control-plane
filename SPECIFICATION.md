@@ -40,7 +40,7 @@ Ed25519 from `cryptography` signs canonical JSON. Algorithm identifiers are expl
 
 ## Exposure and persistence
 
-The exposure check is deterministic for the supplied snapshot. SQLite reservation is atomic within one local database connection and uses a primary key for idempotency. It is not a distributed lock, multi-region ledger, accounting record or cross-institutional consistency guarantee. Production use requires an institutionally governed source of balances and a concurrency model with explicit failure recovery.
+The exposure check is deterministic for the supplied snapshot. During gateway execution, the SQLite reservation transaction also sums held reservations for the same economic unit and checks `current_exposure + held_reservations + requested_amount <= institutional_limit` before dispatch. This closes the local concurrent-agent race even when both requests read the same baseline snapshot. The snapshot must exclude the held reservations already stored locally and express exposure and limits in the intent's economic unit; external source reads are not made atomic with SQLite. Reservations remain held until failure or a verified settlement release. This is not a distributed lock, multi-region ledger, accounting record or cross-institutional consistency guarantee. Production use requires an institutionally governed source of balances and a concurrency model with explicit failure recovery.
 
 ## Adapters and observations
 

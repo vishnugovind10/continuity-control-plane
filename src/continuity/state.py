@@ -1288,6 +1288,8 @@ class LifecycleStore:
         now: datetime,
         expires_at: datetime,
         claim_generation: int,
+        current_exposure: Decimal = Decimal("0"),
+        institutional_limit: Decimal | None = None,
     ) -> bool:
         """Reserve local capacity and append its lifecycle transition atomically."""
         if not idempotency_key.strip():
@@ -1316,6 +1318,25 @@ class LifecycleStore:
                     connection.execute("ROLLBACK")
                     return False
             else:
+                if institutional_limit is not None:
+                    if current_exposure < 0 or institutional_limit < 0:
+                        connection.execute("ROLLBACK")
+                        raise ValueError("exposure values must be non-negative")
+                    same_unit_reservations = connection.execute(
+                        "SELECT intent_json, amount FROM reservations WHERE intent_id<>?",
+                        (intent.intent_id,),
+                    ).fetchall()
+                    reserved_exposure = sum(
+                        (
+                            Decimal(row["amount"])
+                            for row in same_unit_reservations
+                            if Intent.model_validate_json(row["intent_json"]).unit == intent.unit
+                        ),
+                        Decimal("0"),
+                    )
+                    if current_exposure + reserved_exposure + intent.amount > institutional_limit:
+                        connection.execute("ROLLBACK")
+                        raise ValueError("INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED")
                 reserved = sum(
                     (
                         Decimal(row[0])
