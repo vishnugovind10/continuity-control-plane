@@ -6,7 +6,7 @@ Implemented: canonical core contracts; deterministic rule evaluation; local atom
 
 ## Next
 
-Implemented: operator-recorded resolution of unknown outcomes without redispatch; transactional reservation release only on `SETTLEMENT_PENDING -> SETTLED`; canonical-byte mandate approval verification; signed root-to-leaf delegation checks with ancestor revocation and scope intersection; and configurable observation freshness, source quorum, conflict and clock-skew checks.
+Implemented: operator-recorded resolution of unknown outcomes without redispatch; transactional reservation release only on `SETTLEMENT_PENDING -> SETTLED`; canonical-byte mandate approval verification; signed root-to-leaf delegation checks with ancestor revocation and scope intersection; configurable observation freshness, source quorum, conflict and clock-skew checks; and binding execution receipts to the authorized intent, key, beneficiary, asset and amount.
 
 ## Next
 

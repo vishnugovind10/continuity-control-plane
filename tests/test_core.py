@@ -1102,6 +1102,40 @@ def test_execution_gateway_abstains_on_receipt_bound_to_another_intent() -> None
     )
 
 
+def test_execution_gateway_rejects_confirmed_receipts_with_economic_substitution() -> None:
+    for field, value in (
+        ("beneficiary", "substituted-beneficiary"),
+        ("asset", "SUBSTITUTED-ASSET"),
+        ("amount", Decimal("24")),
+    ):
+        intent, mandate = _base(f"receipt-substitution-{field}")
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("3d" * 32))
+        snapshot = OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, key),
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            available_balance=Decimal("100"),
+            observation_fresh=True,
+        )
+
+        class SubstitutingAdapter:
+            def execute(self, intent: Intent, idempotency_key: str) -> ExecutionReceipt:
+                return fixture_execute(intent, idempotency_key).model_copy(
+                    update={field: value}
+                )
+
+        gateway = ExecutionGateway(
+            snapshots=lambda: snapshot,
+            clock=lambda: NOW,
+            lifecycle=LifecycleStore(),
+            adapter=SubstitutingAdapter(),
+        )
+        result = gateway.execute(intent, f"receipt-substitution-key-{field}")
+        assert result.state == "EXECUTION_UNKNOWN"
+        assert result.decision.outcome == DecisionKind.ABSTAIN
+        assert result.decision.reason_codes == ("EXECUTION_RECEIPT_BINDING_MISMATCH",)
+
+
 def test_hypothesis_transaction_limit_invariant() -> None:
     from hypothesis import given
     from hypothesis import strategies as st

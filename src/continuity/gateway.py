@@ -410,7 +410,13 @@ class ExecutionGateway:
                 claim_generation,
             )
 
-        if receipt.intent_id != intent.intent_id or receipt.idempotency_key != idempotency_key:
+        if (
+            receipt.intent_id != intent.intent_id
+            or receipt.idempotency_key != idempotency_key
+            or receipt.beneficiary != intent.beneficiary
+            or receipt.asset != intent.asset
+            or receipt.amount != intent.amount
+        ):
             unknown = decision.model_copy(
                 update={
                     "outcome": DecisionKind.ABSTAIN,
