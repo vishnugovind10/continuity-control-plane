@@ -85,11 +85,13 @@ def fetch_oidc_client_credentials_token(
         ord(char) < 33 or ord(char) == 127 for char in token
     ):
         raise CheckpointError("OIDC response did not contain a valid access token")
-    if body.get("token_type", "Bearer").lower() != "bearer":
+    token_type = body.get("token_type", "Bearer")
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
         raise CheckpointError("OIDC response token type must be Bearer")
     granted_scope = body.get("scope")
-    if granted_scope is not None and "audit:anchor" not in granted_scope.split():
-        raise CheckpointError("OIDC token lacks the audit:anchor scope")
+    if granted_scope is not None:
+        if not isinstance(granted_scope, str) or "audit:anchor" not in granted_scope.split():
+            raise CheckpointError("OIDC token lacks the audit:anchor scope")
     return token
 
 

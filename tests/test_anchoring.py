@@ -191,6 +191,32 @@ def test_oidc_rejects_insecure_endpoint_and_missing_scope() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"access_token":"x","token_type":7}',
+        b'{"access_token":"x","scope":7}',
+    ],
+)
+def test_oidc_rejects_malformed_optional_response_fields(payload: bytes) -> None:
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return payload
+
+    with patch("continuity.anchoring.build_opener") as build_opener:
+        build_opener.return_value.open.return_value = Response()
+        with pytest.raises(CheckpointError):
+            fetch_oidc_client_credentials_token(
+                "https://identity.example.test/token", "id", "secret"
+            )
+
+
 def test_fetch_checkpoint_rejects_invalid_chain_response() -> None:
     invalid = _checkpoint()
     invalid["lifecycle"]["valid"] = False
