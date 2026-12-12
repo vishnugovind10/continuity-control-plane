@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from jwt import PyJWKClient
 
+from continuity.adapters import HttpJsonExecutionAdapter
 from continuity.api import (
     ApiCredential,
     JwtAccessTokenAuthenticator,
@@ -132,6 +133,20 @@ def test_api_rejects_ambiguous_or_empty_credentials(tmp_path) -> None:
             key,
             tmp_path / "api.sqlite3",
             clock=lambda: NOW,
+        )
+
+
+def test_non_fixture_execution_adapter_requires_trusted_snapshot_provider(tmp_path) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    with pytest.raises(ValueError, match="operational_snapshot_provider"):
+        create_app(
+            credentials={"local-operator": ApiCredential(FULL_TOKEN, FULL_SCOPES)},
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            database_path=tmp_path / "unsafe-live-adapter.sqlite3",
+            clock=lambda: NOW,
+            execution_adapter=HttpJsonExecutionAdapter(
+                "https://provider.example/execute", "synthetic-token"
+            ),
         )
 
 
@@ -461,7 +476,25 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
             return self.delegate.execute(intent, idempotency_key)
 
     adapter = RecordingAdapter()
-    app, key = _app(tmp_path, execution_adapter=adapter)
+    snapshot_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    trusted_observations = []
+
+    def snapshot_provider(_identity, requested_intent):
+        trusted_intent, trusted_mandate = _base("api-flow")
+        assert requested_intent == trusted_intent
+        return OperationalSnapshot(
+            mandate=trusted_mandate,
+            mandate_signature=sign_mandate(trusted_mandate, snapshot_key),
+            trusted_public_key=snapshot_key.public_key().public_bytes_raw(),
+            available_balance=Decimal("100"),
+            observations=tuple(trusted_observations),
+        )
+
+    app, key = _app(
+        tmp_path,
+        execution_adapter=adapter,
+        operational_snapshot_provider=snapshot_provider,
+    )
     intent, mandate = _base("api-flow")
     mandate_signature = sign_mandate(mandate, key)
     request = {
@@ -476,7 +509,7 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         assert readiness.status_code == 200
         assert readiness.json() == {
             "status": "ready",
-            "snapshot_provider": "caller-supplied",
+            "snapshot_provider": "injected",
             "execution_adapter": "injected",
         }
         stale = client.post("/v1/intents/evaluate", json=request, headers=headers)
@@ -495,6 +528,7 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
             "/v1/observations", json=observation.model_dump(mode="json"), headers=headers
         )
         assert submitted.status_code == 200 and submitted.json()["accepted"] is True
+        trusted_observations.append(observation)
         replay = client.post(
             "/v1/observations", json=observation.model_dump(mode="json"), headers=headers
         )

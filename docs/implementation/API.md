@@ -103,6 +103,14 @@ the provider, those signed mandate fields are required. The provider is called
 at both authorization checkpoints during execution, so the provider must apply
 its own consistency and freshness rules.
 
+The app refuses construction with a non-fixture `ExecutionAdapter` unless an
+`operational_snapshot_provider` is also configured. This prevents an injected
+provider adapter from being paired with caller-asserted balances, exposure,
+mandates, or observations by mistake. The provider is still an embedding
+boundary: its implementation must authenticate its data sources, enforce
+tenant ownership, and apply consistency/freshness rules. This guard does not
+make a custom adapter or snapshot provider production-ready by itself.
+
 ### Runnable local host
 
 The runnable example at

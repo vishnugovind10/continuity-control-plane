@@ -476,12 +476,17 @@ def _create_service(
     discovery_keys = dict(trusted_discovery_keys or {})
     if any(not source_id.strip() or len(key) != 32 for source_id, key in discovery_keys.items()):
         raise ValueError("discovery source IDs and 32-byte Ed25519 public keys are required")
+    adapter = execution_adapter or FixtureAdapter()
+    if not isinstance(adapter, FixtureAdapter) and operational_snapshot_provider is None:
+        raise ValueError(
+            "an operational_snapshot_provider is required when using a non-fixture adapter"
+        )
     store = LifecycleStore(database_path)
     return ApiService(
         credentials=credentials,
         trusted_public_key=trusted_public_key,
         store=store,
-        adapter=execution_adapter or FixtureAdapter(),
+        adapter=adapter,
         clock=clock,
         trusted_discovery_keys=discovery_keys,
         database_path=str(database_path),
