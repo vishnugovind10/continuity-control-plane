@@ -139,6 +139,7 @@ class ExecutionGateway:
                 max_age=snapshot.observation_max_age,
                 max_clock_skew=snapshot.observation_clock_skew,
                 minimum_sources=snapshot.minimum_observation_sources,
+                required_subjects=(intent.resource_id, intent.domain),
             )
         chain = snapshot.mandate_chain or (snapshot.mandate,)
         if chain[-1] != snapshot.mandate or not validate_mandate_chain(chain):

@@ -254,6 +254,7 @@ def assess_observations(
     max_age: timedelta,
     max_clock_skew: timedelta = timedelta(seconds=30),
     minimum_sources: int = 1,
+    required_subjects: tuple[str, ...] = (),
 ) -> tuple[bool, tuple[str, ...]]:
     """Assess observation freshness, source independence, status agreement and clock skew."""
     if now.utcoffset() is None or max_age <= timedelta(0) or max_clock_skew < timedelta(0):
@@ -273,9 +274,11 @@ def assess_observations(
             continue
         by_subject[observation.subject].append(observation)
 
-    if not observations:
+    if not observations and not required_subjects:
         reasons.add("CRITICAL_OBSERVATION_STALE")
-    for sources in by_subject.values():
+    subjects = set(by_subject) | set(required_subjects)
+    for subject in subjects:
+        sources = by_subject.get(subject, [])
         if not sources:
             reasons.add("CRITICAL_OBSERVATION_STALE")
             continue

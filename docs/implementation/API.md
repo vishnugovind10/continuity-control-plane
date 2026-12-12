@@ -316,7 +316,9 @@ must equal the configured pin. Timeouts and invalid responses fail closed at the
 gateway before dispatch. For the HTTPS provider, a supplied `observation_fresh`
 boolean is ignored: freshness is computed from the included timestamped,
 source-attributed observation records and configured age, clock-skew and source
-quorum limits. An empty observation list cannot satisfy a fresh-evidence check.
+quorum limits. Both the intent resource and execution domain must have fresh,
+source-backed records; omitting either subject causes an abstention. An empty
+observation list cannot satisfy a fresh-evidence check.
 
 For authenticated reconciliation, inject a tenant-aware
 `HttpJsonInstitutionalLedgerReader.get_entry` as

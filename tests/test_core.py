@@ -217,6 +217,25 @@ def test_observation_assessment_checks_freshness_independence_conflicts_and_cloc
     assert not fresh and "OBSERVATION_CLOCK_SKEW" in reasons
 
 
+def test_observation_assessment_rejects_missing_required_subject() -> None:
+    observation = Observation(
+        observation_id="resource-health",
+        source="provider-a",
+        subject="wallet-1",
+        status="HEALTHY",
+        observed_at=NOW,
+        provenance="fixture-a",
+    )
+    fresh, reasons = assess_observations(
+        (observation,),
+        now=NOW,
+        max_age=timedelta(minutes=1),
+        required_subjects=("wallet-1", "network-1"),
+    )
+    assert not fresh
+    assert "CRITICAL_OBSERVATION_STALE" in reasons
+
+
 def test_gateway_abstains_on_conflicting_fresh_observations() -> None:
     intent, mandate = _base("conflicting-observers")
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2d" * 32))
@@ -263,6 +282,37 @@ def test_gateway_abstains_on_conflicting_fresh_observations() -> None:
     assert result.decision.outcome == DecisionKind.ABSTAIN
     assert "OBSERVATION_CONFLICT" in result.decision.reason_codes
     assert adapter.calls == 0
+
+
+def test_gateway_abstains_when_required_domain_observation_is_missing() -> None:
+    intent, mandate = _base("missing-domain-observation")
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2e" * 32))
+    resource_observation = Observation(
+        observation_id="resource-health",
+        source="provider-a",
+        subject=intent.resource_id,
+        status="HEALTHY",
+        observed_at=NOW,
+        provenance="fixture-a",
+    )
+    snapshot = OperationalSnapshot(
+        mandate=mandate,
+        mandate_signature=sign_mandate(mandate, key),
+        trusted_public_key=key.public_key().public_bytes_raw(),
+        available_balance=Decimal("100"),
+        observations=(resource_observation,),
+    )
+    gateway = ExecutionGateway(
+        snapshots=lambda: snapshot,
+        clock=lambda: NOW,
+        lifecycle=LifecycleStore(),
+        adapter=FixtureAdapter(),
+    )
+
+    result = gateway.evaluate_request(intent)
+
+    assert result.outcome == DecisionKind.ABSTAIN
+    assert "CRITICAL_OBSERVATION_STALE" in result.reason_codes
 
 
 def test_delegation_scope_does_not_create_action_authority() -> None:
