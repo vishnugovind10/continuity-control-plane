@@ -467,20 +467,24 @@ def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(
     token = "institutional-decision-token-with-more-than-32-characters"
     credentials = {
         "institutional-client": ApiCredential(
-            token, frozenset({"evaluate"}), tenant_id="institution-a"
+            token, frozenset({"evaluate", "execute"}), tenant_id="institution-a"
         )
     }
     intent, mandate = _base("institutional-snapshot")
     signing_key = Ed25519PrivateKey.generate()
     snapshot_calls = []
+    execution_recheck = False
 
     def trusted_snapshot(identity, requested_intent):
         snapshot_calls.append((identity, requested_intent))
+        exposure = (
+            Decimal("0") if execution_recheck and len(snapshot_calls) % 2 == 1 else Decimal("95")
+        )
         return OperationalSnapshot(
             mandate=mandate,
             mandate_signature=sign_mandate(mandate, signing_key),
             trusted_public_key=signing_key.public_key().public_bytes_raw(),
-            current_exposure=Decimal("95"),
+            current_exposure=exposure,
             institutional_limit=Decimal("100"),
             available_balance=Decimal("1000"),
             required_resource_access=True,
@@ -504,15 +508,35 @@ def test_operational_snapshot_provider_overrides_caller_supplied_decision_state(
             },
             headers=_authorization(token),
         )
+        assert response.status_code == 200
+        assert response.json()["outcome"] == "NO_GO"
+        assert "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED" in response.json()["reason_codes"]
+        assert len(snapshot_calls) == 1
+        identity, received_intent = snapshot_calls[0]
+        assert identity.principal_id == "institutional-client"
+        assert identity.tenant_id == "institution-a"
+        assert received_intent.intent_id == intent.intent_id
 
-    assert response.status_code == 200
-    assert response.json()["outcome"] == "NO_GO"
-    assert "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED" in response.json()["reason_codes"]
-    assert len(snapshot_calls) == 1
-    identity, received_intent = snapshot_calls[0]
-    assert identity.principal_id == "institutional-client"
-    assert identity.tenant_id == "institution-a"
-    assert received_intent.intent_id == intent.intent_id
+        execution_recheck = True
+        snapshot_calls.clear()
+        response = client.post(
+            "/v1/intents/execute",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "idempotency_key": "snapshot-recheck-key",
+                "current_exposure": "0",
+                "institutional_limit": "1000000",
+                "available_balance": "1000000",
+                "required_resource_access": True,
+            },
+            headers=_authorization(token),
+        )
+        assert response.status_code == 200
+        assert response.json()["state"] == "REJECTED"
+        assert (
+            "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED" in response.json()["decision"]["reason_codes"]
+        )
+        assert len(snapshot_calls) == 2
 
 
 def test_crypto_inventory_assessment_is_scoped_and_reports_completeness_only(tmp_path) -> None:
