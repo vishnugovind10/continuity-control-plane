@@ -324,7 +324,12 @@ report signature is Ed25519 over the UTF-8 canonical JSON representation of
 the report object, using sorted keys, compact separators, and no ASCII escaping.
 Configure trusted source public keys by source ID in
 `CONTINUITY_CRYPTO_DISCOVERY_KEYS`, a JSON object mapping IDs to 32-byte public
-key hex strings. Reports older than 24 hours or more than 30 seconds in the
+key hex strings for a single-tenant deployment. In a multi-tenant deployment,
+scope keys by provisioned tenant, for example
+`{"institution-a":{"scanner-prod":"<32-byte-public-key-hex>"}}`; flat
+global key maps are rejected when more than one tenant is provisioned. A
+signature trusted for one tenant therefore cannot authorize an ingestion in
+another tenant. Reports older than 24 hours or more than 30 seconds in the
 future are rejected. A successful report writes a versioned inventory snapshot
 and stores its signed envelope for retrieval at
 `GET /v1/crypto/inventory/{asset_id}/discovery-attestations`. The source signature

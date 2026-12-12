@@ -28,6 +28,8 @@ Implemented: `HttpJsonOperationalSnapshotProvider` fetches bounded, tenant/princ
 
 Implemented: OIDC tenant claims must belong to an explicit provisioned-tenant registry before API storage is opened or allocated. Static-token tenant access continues to derive from configured credentials. This is an application-level tenant partition; storage ACLs and hardened infrastructure isolation remain deployment work.
 
+Implemented: cryptographic discovery trust keys are scoped to a provisioned tenant. Global source-key maps are accepted only for single-tenant deployments; a key configured for one tenant cannot authorize another tenant's discovery report ingestion.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

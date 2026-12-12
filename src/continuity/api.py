@@ -326,7 +326,7 @@ class ApiService:
     store: LifecycleStore
     adapter: ExecutionAdapter
     clock: Callable[[], datetime]
-    trusted_discovery_keys: Mapping[str, bytes]
+    trusted_discovery_keys: Mapping[str, Mapping[str, bytes]]
     database_path: str
     tenant_stores: dict[str, LifecycleStore]
     tenant_store_lock: RLock
@@ -458,7 +458,12 @@ def _service_from_environment() -> ApiService:
         }
         public_key = bytes.fromhex(raw_public_key)
         discovery_keys = {
-            source_id: bytes.fromhex(key_hex) for source_id, key_hex in raw_discovery_keys.items()
+            tenant_id: (
+                bytes.fromhex(value)
+                if isinstance(value, str)
+                else {source_id: bytes.fromhex(key_hex) for source_id, key_hex in value.items()}
+            )
+            for tenant_id, value in raw_discovery_keys.items()
         }
         jwt_authenticator = (
             JwtAccessTokenAuthenticator.from_config(
@@ -492,7 +497,7 @@ def _create_service(
     database_path: str | Path,
     *,
     clock: Callable[[], datetime],
-    trusted_discovery_keys: Mapping[str, bytes] | None = None,
+    trusted_discovery_keys: Mapping[str, bytes] | Mapping[str, Mapping[str, bytes]] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
@@ -540,8 +545,31 @@ def _create_service(
             raise ValueError(f"unknown API scopes: {', '.join(sorted(unknown))}")
     if str(database_path) != ":memory:":
         Path(database_path).parent.mkdir(parents=True, exist_ok=True)
-    discovery_keys = dict(trusted_discovery_keys or {})
-    if any(not source_id.strip() or len(key) != 32 for source_id, key in discovery_keys.items()):
+    raw_discovery_keys = dict(trusted_discovery_keys or {})
+    discovery_keys: dict[str, dict[str, bytes]] = {}
+    if raw_discovery_keys:
+        if all(isinstance(value, bytes) for value in raw_discovery_keys.values()):
+            if len(allowed_tenants) != 1:
+                raise ValueError(
+                    "multi-tenant discovery trust keys must be configured per tenant"
+                )
+            discovery_keys[next(iter(allowed_tenants))] = raw_discovery_keys  # type: ignore[assignment]
+        elif all(isinstance(value, Mapping) for value in raw_discovery_keys.values()):
+            if not set(raw_discovery_keys).issubset(allowed_tenants):
+                raise ValueError("discovery trust keys reference an unprovisioned tenant")
+            discovery_keys = {
+                tenant_id: dict(keys)  # type: ignore[arg-type]
+                for tenant_id, keys in raw_discovery_keys.items()
+            }
+        else:
+            raise ValueError("discovery trust keys must be flat or tenant-scoped maps")
+    if any(
+        not tenant_id.strip()
+        or not keys
+        or any(not source_id.strip() or not isinstance(key, bytes) or len(key) != 32
+               for source_id, key in keys.items())
+        for tenant_id, keys in discovery_keys.items()
+    ):
         raise ValueError("discovery source IDs and 32-byte Ed25519 public keys are required")
     adapter = execution_adapter or FixtureAdapter()
     if not isinstance(adapter, FixtureAdapter) and operational_snapshot_provider is None:
@@ -574,7 +602,7 @@ def create_app(
     trusted_public_key: bytes | None = None,
     database_path: str | Path = "continuity-api.sqlite3",
     clock: Callable[[], datetime] | None = None,
-    trusted_discovery_keys: Mapping[str, bytes] | None = None,
+    trusted_discovery_keys: Mapping[str, bytes] | Mapping[str, Mapping[str, bytes]] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
     allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
@@ -1108,7 +1136,14 @@ def create_app(
         principal: ApiPrincipal = Depends(require_principal("crypto:discover")),
     ) -> dict[str, object]:
         report = payload.report
-        trusted_key = principal.service.trusted_discovery_keys.get(report.source_id)
+        identity = principal.service.identity
+        trusted_key = (
+            principal.service.trusted_discovery_keys.get(identity.tenant_id, {}).get(
+                report.source_id
+            )
+            if identity is not None
+            else None
+        )
         if trusted_key is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="CRYPTO_DISCOVERY_SOURCE_UNTRUSTED"

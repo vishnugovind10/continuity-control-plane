@@ -1868,3 +1868,76 @@ def test_crypto_discovery_ingest_requires_fresh_trusted_signed_report(tmp_path) 
         assert attestations.status_code == 200
         assert len(attestations.json()["attestations"]) == 1
         assert attestations.json()["attestations"][0]["source_id"] == source_id
+
+
+def test_crypto_discovery_trust_keys_are_scoped_to_tenant(tmp_path) -> None:
+    token_a = "discovery-tenant-a-token-with-more-than-32-characters"
+    token_b = "discovery-tenant-b-token-with-more-than-32-characters"
+    source_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("6a" * 32))
+    credentials = {
+        "tenant-a-writer": ApiCredential(
+            token_a, frozenset({"crypto:discover"}), tenant_id="institution-a"
+        ),
+        "tenant-b-writer": ApiCredential(
+            token_b, frozenset({"crypto:discover"}), tenant_id="institution-b"
+        ),
+    }
+    with pytest.raises(ValueError, match="configured per tenant"):
+        _app(
+            tmp_path / "global-keys",
+            credentials=credentials,
+            trusted_discovery_keys={
+                "inventory-scanner-prod": source_key.public_key().public_bytes_raw()
+            },
+        )
+    app, _ = _app(
+        tmp_path,
+        credentials=credentials,
+        trusted_discovery_keys={
+            "institution-a": {
+                "inventory-scanner-prod": source_key.public_key().public_bytes_raw()
+            }
+        },
+    )
+    record = CryptoInventoryRecord.model_validate(
+        {
+            "asset_id": "tenant-a-edge-1",
+            "component": "edge tls endpoint",
+            "owner": "platform-security",
+            "owner_principal_id": "tenant-a-writer",
+            "environment": "production",
+            "purpose": "terminate inbound tls",
+            "algorithm_identifier": "example-key-exchange",
+            "primitive": "key-establishment",
+            "provider": "scanner-fixture",
+            "dependencies": [],
+            "discovered_at": NOW.isoformat(),
+            "last_verified_at": NOW.isoformat(),
+            "evidence_refs": ["tenant-a-scan"],
+        }
+    )
+    report = CryptoDiscoveryReport(
+        report_id="tenant-a-scan-report",
+        source_id="inventory-scanner-prod",
+        generated_at=NOW,
+        record=record,
+    )
+    signed = {
+        "report": report.model_dump(mode="json"),
+        "signature": source_key.sign(canonical_json(report)).hex(),
+    }
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/v1/crypto/discovery-reports/ingest",
+            json=signed,
+            headers=_authorization(token_a),
+        )
+        denied = client.post(
+            "/v1/crypto/discovery-reports/ingest",
+            json=signed,
+            headers=_authorization(token_b),
+        )
+
+    assert accepted.status_code == 200
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "CRYPTO_DISCOVERY_SOURCE_UNTRUSTED"
