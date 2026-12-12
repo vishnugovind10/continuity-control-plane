@@ -4,7 +4,7 @@ This lightweight STRIDE-oriented model covers the local reference engine and its
 
 | Threat | Example | Current control | Remaining exposure |
 | --- | --- | --- | --- |
-| Spoofing | Agent presents another actor's mandate | Subject binding; Ed25519 mandate signature helper | No institutional identity or key registry |
+| Spoofing | Agent or caller presents another actor's identity or mandate | Optional JWT access-token verification checks issuer, audience, JWKS signature, expiry, subject, configured tenant claim and route scope; mandates use Ed25519 signatures | Identity-provider enrollment, key lifecycle, MFA policy and account recovery remain external; static development tokens remain supported |
 | Tampering | Intent changed after approval; evidence edited | Immutable models, canonical digest, signature verification | Source statements can still be false |
 | Repudiation | Actor disputes the approval or receipt | Signed bytes, identifiers and trace bundle | No trusted timestamp or external audit anchor |
 | Information disclosure | Bundle exposes account or counterparty data | Synthetic examples; no secrets included | No privacy/disclosure controls for production data |

@@ -13,9 +13,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import RLock
+from urllib.parse import urlparse
 
+import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jwt import PyJWKClient
+from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
 from pydantic import Field
 
 from continuity.engine import (
@@ -83,6 +87,84 @@ class ApiPrincipal:
     credential_id: str
 
 
+@dataclass(frozen=True)
+class ApiIdentity:
+    principal_id: str
+    tenant_id: str
+    scopes: frozenset[str]
+
+
+class JwtKeyUnavailable(RuntimeError):
+    """The configured identity provider's JWKS endpoint cannot be reached."""
+
+
+@dataclass(frozen=True)
+class JwtAccessTokenAuthenticator:
+    issuer: str
+    audience: str
+    tenant_claim: str
+    jwks_client: PyJWKClient
+    algorithms: tuple[str, ...] = ("RS256",)
+
+    @classmethod
+    def from_config(
+        cls, *, issuer: str, audience: str, jwks_uri: str, tenant_claim: str = "tenant_id"
+    ) -> JwtAccessTokenAuthenticator:
+        if not issuer or urlparse(issuer).scheme != "https":
+            raise ValueError("OIDC issuer must use HTTPS")
+        if not audience.strip() or not tenant_claim.strip():
+            raise ValueError("OIDC audience and tenant claim are required")
+        if urlparse(jwks_uri).scheme != "https":
+            raise ValueError("OIDC JWKS URI must use HTTPS")
+        client = PyJWKClient(
+            jwks_uri,
+            cache_jwk_set=True,
+            lifespan=300,
+            timeout=5,
+            cooldown_duration=30,
+        )
+        return cls(issuer, audience, tenant_claim, client)
+
+    def authenticate(self, token: str) -> ApiIdentity:
+        try:
+            header = jwt.get_unverified_header(token)
+            if header.get("alg") not in self.algorithms or not header.get("kid"):
+                raise InvalidTokenError("unsupported JWT algorithm or missing key ID")
+            signing_key = self.jwks_client.get_signing_key_from_jwt(token)
+            claims = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=list(self.algorithms),
+                audience=self.audience,
+                issuer=self.issuer,
+                leeway=30,
+                options={"require": ["exp", "iss", "aud", "sub"]},
+            )
+        except PyJWKClientConnectionError as error:
+            raise JwtKeyUnavailable from error
+        except (InvalidTokenError, PyJWKClientError, ValueError) as error:
+            raise ValueError("invalid bearer token") from error
+
+        principal_id = claims.get("sub")
+        tenant_id = claims.get(self.tenant_claim)
+        if (
+            not isinstance(principal_id, str)
+            or not principal_id.strip()
+            or not isinstance(tenant_id, str)
+            or not tenant_id.strip()
+            or len(tenant_id) > 128
+        ):
+            raise ValueError("required subject or tenant claim is missing")
+        scope_claim = claims.get("scope", claims.get("scp", ""))
+        if isinstance(scope_claim, str):
+            scopes = frozenset(scope_claim.split())
+        elif isinstance(scope_claim, list) and all(isinstance(item, str) for item in scope_claim):
+            scopes = frozenset(scope_claim)
+        else:
+            raise ValueError("scope claim must be a string or string array")
+        return ApiIdentity(principal_id, tenant_id, scopes)
+
+
 class IntentRequest(StrictModel):
     intent: Intent
     mandate: Mandate
@@ -123,6 +205,21 @@ class ApiService:
     database_path: str
     tenant_stores: dict[str, LifecycleStore]
     tenant_store_lock: RLock
+    jwt_authenticator: JwtAccessTokenAuthenticator | None = None
+    actor_id: str | None = None
+
+    def authenticate(self, token: str) -> ApiIdentity | None:
+        if self.jwt_authenticator is not None:
+            try:
+                return self.jwt_authenticator.authenticate(token)
+            except JwtKeyUnavailable:
+                raise
+            except ValueError:
+                return None
+        for credential_id, configured in self.credentials.items():
+            if hmac.compare_digest(token, configured.token):
+                return ApiIdentity(credential_id, configured.tenant_id, configured.scopes)
+        return None
 
     def for_tenant(self, tenant_id: str) -> ApiService:
         """Return a request-scoped service over the credential's isolated SQLite store."""
@@ -188,12 +285,20 @@ class ApiService:
 def _service_from_environment() -> ApiService:
     raw_credentials = os.environ.get("CONTINUITY_API_TOKENS", "")
     raw_public_key = os.environ.get("CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY", "")
-    if not raw_credentials or not raw_public_key:
+    oidc_values = (
+        os.environ.get("CONTINUITY_OIDC_ISSUER", ""),
+        os.environ.get("CONTINUITY_OIDC_AUDIENCE", ""),
+        os.environ.get("CONTINUITY_OIDC_JWKS_URI", ""),
+    )
+    oidc_configured = any(oidc_values)
+    if not raw_public_key or (not raw_credentials and not oidc_configured):
         raise RuntimeError(
-            "CONTINUITY_API_TOKENS and CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY are required"
+            "API authentication and CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY are required"
         )
+    if oidc_configured and (not all(oidc_values) or raw_credentials):
+        raise RuntimeError("configure either complete OIDC settings or static tokens, not both")
     try:
-        configured = json.loads(raw_credentials)
+        configured = json.loads(raw_credentials) if raw_credentials else {}
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
         credentials = {
             token_id: ApiCredential(
@@ -207,6 +312,16 @@ def _service_from_environment() -> ApiService:
         discovery_keys = {
             source_id: bytes.fromhex(key_hex) for source_id, key_hex in raw_discovery_keys.items()
         }
+        jwt_authenticator = (
+            JwtAccessTokenAuthenticator.from_config(
+                issuer=oidc_values[0],
+                audience=oidc_values[1],
+                jwks_uri=oidc_values[2],
+                tenant_claim=os.environ.get("CONTINUITY_OIDC_TENANT_CLAIM", "tenant_id"),
+            )
+            if oidc_configured
+            else None
+        )
     except (AttributeError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error
     try:
@@ -216,21 +331,24 @@ def _service_from_environment() -> ApiService:
             os.environ.get("CONTINUITY_API_DATABASE", "continuity-api.sqlite3"),
             clock=lambda: datetime.now(UTC),
             trusted_discovery_keys=discovery_keys,
+            jwt_authenticator=jwt_authenticator,
         )
     except ValueError as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error
 
 
 def _create_service(
-    credentials: Mapping[str, ApiCredential],
+    credentials: Mapping[str, ApiCredential] | None,
     trusted_public_key: bytes,
     database_path: str | Path,
     *,
     clock: Callable[[], datetime],
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
+    jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
 ) -> ApiService:
-    if not credentials or len(trusted_public_key) != 32:
-        raise ValueError("at least one API credential and a 32-byte trusted key are required")
+    credentials = dict(credentials or {})
+    if (not credentials and jwt_authenticator is None) or len(trusted_public_key) != 32:
+        raise ValueError("API authentication and a 32-byte trusted mandate key are required")
     seen_tokens: set[str] = set()
     for token_id, credential in credentials.items():
         if not token_id.strip() or len(credential.token) < 32:
@@ -261,6 +379,7 @@ def _create_service(
         database_path=str(database_path),
         tenant_stores={"default": store},
         tenant_store_lock=RLock(),
+        jwt_authenticator=jwt_authenticator,
     )
 
 
@@ -271,6 +390,7 @@ def create_app(
     database_path: str | Path = "continuity-api.sqlite3",
     clock: Callable[[], datetime] | None = None,
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
+    jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if (credentials is None) != (trusted_public_key is None):
@@ -296,6 +416,7 @@ def create_app(
             database_path,
             clock=clock or (lambda: datetime.now(UTC)),
             trusted_discovery_keys=trusted_discovery_keys,
+            jwt_authenticator=jwt_authenticator,
         )
         if credentials is not None and trusted_public_key is not None
         else None
@@ -323,23 +444,26 @@ def create_app(
                     detail="bearer token required",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-            matched: ApiCredential | None = None
-            for configured in service.credentials.values():
-                if hmac.compare_digest(authorization.credentials, configured.token):
-                    matched = configured
-                    break
-            if matched is None:
+            try:
+                identity = service.authenticate(authorization.credentials)
+            except JwtKeyUnavailable as error:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="identity provider signing keys are unavailable",
+                ) from error
+            if identity is None:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="invalid bearer token",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-            if scope not in matched.scopes:
+            if scope not in identity.scopes:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="token lacks required scope",
                 )
-            return service.for_tenant(matched.tenant_id)
+            tenant_service = service.for_tenant(identity.tenant_id)
+            return replace(tenant_service, actor_id=identity.principal_id)
 
         return authorize
 
@@ -351,12 +475,9 @@ def create_app(
             authorization: HTTPAuthorizationCredentials | None = Depends(bearer),
         ) -> ApiPrincipal:
             service = await authorize(request, authorization)
-            if authorization is None:
+            if service.actor_id is None:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-            for credential_id, configured in service.credentials.items():
-                if hmac.compare_digest(authorization.credentials, configured.token):
-                    return ApiPrincipal(service=service, credential_id=credential_id)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+            return ApiPrincipal(service=service, credential_id=service.actor_id)
 
         return authorize_principal
 

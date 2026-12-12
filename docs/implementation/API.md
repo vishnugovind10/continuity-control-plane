@@ -18,6 +18,36 @@ the public key is configured on the API. The app has no default credential: if
 environment settings are missing or invalid, operational requests return
 `503`. `/health` is the only unauthenticated route.
 
+## OIDC JWT access-token authentication
+
+For an identity-provider deployment, configure JWT access-token verification
+instead of static tokens:
+
+```powershell
+Remove-Item Env:CONTINUITY_API_TOKENS -ErrorAction SilentlyContinue
+$env:CONTINUITY_OIDC_ISSUER = "https://identity.example.org/tenant/v2.0"
+$env:CONTINUITY_OIDC_AUDIENCE = "continuity-api"
+$env:CONTINUITY_OIDC_JWKS_URI = "https://identity.example.org/tenant/discovery/v2.0/keys"
+$env:CONTINUITY_OIDC_TENANT_CLAIM = "tenant_id"
+```
+
+The issuer and JWKS URL must use HTTPS. Continuity verifies signatures using
+the provider's JWKS and accepts `RS256` access tokens only. It requires `iss`,
+`aud`, `exp`, and `sub`; the configured tenant claim must be a nonempty string
+up to 128 characters. Permissions must be in a space-delimited `scope` claim or
+a string-array `scp` claim. The `sub` identifies the local actor and the tenant
+claim selects that tenant's SQLite partition. Invalid tokens return `401`,
+missing scopes return `403`, and an unavailable JWKS endpoint returns `503`.
+JWKS responses are cached for five minutes. Configure the identity provider to
+issue access tokens for this API audience and map its tenant and scope claims
+explicitly. Static-token and OIDC settings cannot be enabled together.
+
+This verifies signed access tokens and enforces issuer, audience, expiry,
+scope, and tenant claims. Tenant database files remain a local application
+partition, and this is not a hardened multi-tenant production boundary. See the
+[PyJWT API reference](https://pyjwt.readthedocs.io/en/stable/api.html) for the
+JWKS client and JWT validation behavior.
+
 All operational routes require `Authorization: Bearer <token>`. Credentials
 receive explicit scopes, checked on every route:
 

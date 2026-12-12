@@ -1,8 +1,22 @@
+import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from time import time
+
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
+from jwt import PyJWKClient
 
-from continuity.api import ApiCredential, _create_service, create_app
+from continuity.api import (
+    ApiCredential,
+    JwtAccessTokenAuthenticator,
+    _create_service,
+    create_app,
+)
 from continuity.engine import canonical_json, sign_mandate
 from continuity.models import (
     CryptoDiscoveryReport,
@@ -31,15 +45,20 @@ FULL_SCOPES = frozenset(
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
 
 
-def _app(tmp_path, *, credentials=None, trusted_discovery_keys=None):
+def _app(tmp_path, *, credentials=None, trusted_discovery_keys=None, jwt_authenticator=None):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
-    configured = credentials or {"local-operator": ApiCredential(FULL_TOKEN, FULL_SCOPES)}
+    configured = (
+        credentials
+        if credentials is not None
+        else {"local-operator": ApiCredential(FULL_TOKEN, FULL_SCOPES)}
+    )
     app = create_app(
         credentials=configured,
         trusted_public_key=key.public_key().public_bytes_raw(),
         database_path=tmp_path / "api.sqlite3",
         clock=lambda: NOW,
         trusted_discovery_keys=trusted_discovery_keys,
+        jwt_authenticator=jwt_authenticator,
     )
     return app, key
 
@@ -160,6 +179,164 @@ def test_api_credentials_are_isolated_by_configured_tenant(tmp_path) -> None:
         assert saved_b.json()["snapshot"]["revision"] == 1
         read_a = client.get("/v1/crypto/inventory", headers=_authorization(tenant_a_token))
         assert read_a.json()["records"][0]["record"]["evidence_refs"] == ["tenant-a-review"]
+
+
+def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_tenant(tmp_path):
+    issuer = "https://identity.example.test/"
+    audience = "continuity-api"
+    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_numbers = rsa_key.public_key().public_numbers()
+
+    def b64url(value: int) -> str:
+        raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    jwks = json.dumps(
+        {
+            "keys": [
+                {
+                    "kty": "RSA",
+                    "kid": "continuity-test-key",
+                    "use": "sig",
+                    "alg": "RS256",
+                    "n": b64url(public_numbers.n),
+                    "e": b64url(public_numbers.e),
+                }
+            ]
+        }
+    ).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(jwks)))
+            self.end_headers()
+            self.wfile.write(jwks)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    authenticator = JwtAccessTokenAuthenticator(
+        issuer=issuer,
+        audience=audience,
+        tenant_claim="tenant_id",
+        jwks_client=PyJWKClient(f"http://127.0.0.1:{server.server_port}/jwks", timeout=2),
+    )
+
+    def access_token(**overrides) -> str:
+        claims = {
+            "iss": issuer,
+            "aud": audience,
+            "sub": "operator-a",
+            "tenant_id": "institution-a",
+            "scope": "crypto:read crypto:write",
+            "iat": int(time()),
+            "exp": int(time()) + 300,
+            **overrides,
+        }
+        return jwt.encode(
+            claims,
+            rsa_key,
+            algorithm="RS256",
+            headers={"kid": "continuity-test-key", "typ": "at+jwt"},
+        )
+
+    app, _ = _app(tmp_path, credentials={}, jwt_authenticator=authenticator)
+    try:
+        with TestClient(app) as client:
+            token_a = access_token()
+            headers_a = _authorization(token_a)
+            record = {
+                "asset_id": "oidc-isolated-asset",
+                "component": "key service",
+                "owner": "operations",
+                "owner_principal_id": "operator-a",
+                "environment": "production",
+                "purpose": "sign treasury transfers",
+                "algorithm_identifier": "example-signature",
+                "primitive": "digital-signature",
+                "provider": "institution-managed",
+                "dependencies": [],
+                "discovered_at": NOW.isoformat(),
+                "last_verified_at": NOW.isoformat(),
+                "evidence_refs": ["oidc-inventory-review"],
+            }
+            written = client.put(
+                "/v1/crypto/inventory/oidc-isolated-asset",
+                json={"record": record},
+                headers=headers_a,
+            )
+            assert written.status_code == 200
+
+            token_b = access_token(sub="operator-b", tenant_id="institution-b")
+            other_tenant = client.get("/v1/crypto/inventory", headers=_authorization(token_b))
+            assert other_tenant.status_code == 200
+            assert other_tenant.json()["records"] == []
+
+            no_scope = client.get(
+                "/v1/crypto/inventory", headers=_authorization(access_token(scope="openid"))
+            )
+            assert no_scope.status_code == 403
+            bad_issuer = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(iss="https://attacker.example.test/")),
+            )
+            assert bad_issuer.status_code == 401
+            bad_audience = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(aud="another-api")),
+            )
+            assert bad_audience.status_code == 401
+            missing_tenant = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(tenant_id=None)),
+            )
+            assert missing_tenant.status_code == 401
+            expired = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(exp=int(time()) - 60)),
+            )
+            assert expired.status_code == 401
+            bad_algorithm = jwt.encode(
+                {
+                    "iss": issuer,
+                    "aud": audience,
+                    "sub": "operator-a",
+                    "tenant_id": "institution-a",
+                    "scope": "crypto:read",
+                    "exp": int(time()) + 300,
+                },
+                ("x" * 40),
+                algorithm="HS256",
+                headers={"kid": "continuity-test-key"},
+            )
+            algorithm_response = client.get(
+                "/v1/crypto/inventory", headers=_authorization(bad_algorithm)
+            )
+            assert algorithm_response.status_code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    unavailable_authenticator = JwtAccessTokenAuthenticator(
+        issuer=issuer,
+        audience=audience,
+        tenant_claim="tenant_id",
+        jwks_client=PyJWKClient(
+            f"http://127.0.0.1:{server.server_port}/jwks", timeout=0.1, cache_jwk_set=False
+        ),
+    )
+    unavailable_app, _ = _app(
+        tmp_path / "unavailable", credentials={}, jwt_authenticator=unavailable_authenticator
+    )
+    with TestClient(unavailable_app) as client:
+        unavailable = client.get("/v1/crypto/inventory", headers=_authorization(access_token()))
+        assert unavailable.status_code == 503
 
 
 def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(tmp_path) -> None:
