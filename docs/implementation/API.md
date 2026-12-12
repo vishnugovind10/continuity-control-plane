@@ -5,7 +5,7 @@ trusted development machine after configuring bearer credentials and the
 trusted mandate signer key:
 
 ```powershell
-$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write"]}}'
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["crypto:read","crypto:approve"]}}'
 $env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
 $env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
 uvicorn continuity.api:app --host 127.0.0.1 --port 8000
@@ -31,7 +31,8 @@ receive explicit scopes, checked on every route:
 | `evidence:verify` | `POST /v1/evidence/verify` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
 | `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history` |
-| `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}` |
+| `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}`, `POST /v1/crypto/inventory/{asset_id}/migration-requests` |
+| `crypto:approve` | `POST /v1/crypto/migration-requests/{request_id}/review` |
 
 Missing or invalid credentials return `401`; a credential without the route's
 scope returns `403`; an idempotency or observation ID conflict returns `409`.
@@ -58,6 +59,22 @@ references. It does not discover deployed cryptography, validate algorithm
 strength, find actual deployed dependencies, or prove that a migration is active.
 It flags cycles in the supplied dependency graph. SQLite history is not tamper-proof
 against an administrator with direct database access.
+
+Inventory records must start at `DISCOVERED` and follow the documented migration
+state transitions. Changes to `MIGRATED`, `ACCEPTED_RISK` or `RETIRED` require a
+request bound to the current inventory revision. The request includes a client
+chosen idempotent request ID, rationale and evidence references. A different
+configured credential ID must approve or reject it; the approval is consumed
+atomically when the corresponding record update is committed. Any intervening
+record revision marks pending or approved requests stale. The write is protected
+from self-approval by configured credential ID, not by verified person identity:
+two tokens may still belong to one operator. This flow is a development control,
+not a substitute for a production identity provider or an institutional maker
+checker policy.
+
+Reviewers use both `crypto:read` to inspect the asset request history and
+`crypto:approve` to record the decision. Configure these as separate credential
+IDs and tokens as shown above.
 
 This is development authentication, not institutional identity. Bearer tokens
 are static, have no expiry or automatic rotation, and are held in process

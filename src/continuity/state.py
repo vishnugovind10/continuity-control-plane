@@ -9,10 +9,13 @@ from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
-from continuity.lifecycle import validate_transition
+from continuity.lifecycle import validate_crypto_migration_transition, validate_transition
 from continuity.models import (
     CryptoInventoryRecord,
     CryptoInventorySnapshot,
+    CryptoMigrationRequestRecord,
+    CryptoMigrationRequestStatus,
+    CryptoMigrationState,
     Decision,
     ExecutionRecord,
     Intent,
@@ -123,6 +126,247 @@ class LifecycleStore:
                 "revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL, "
                 "UNIQUE(asset_id, revision))"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_migration_requests ("
+                "request_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, status TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS crypto_one_pending_request_per_asset "
+                "ON crypto_migration_requests(asset_id) WHERE status='PENDING'"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_migration_request_history ("
+                "sequence INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS crypto_migration_request_order "
+                "ON crypto_migration_request_history(request_id, sequence)"
+            )
+
+    @staticmethod
+    def _save_crypto_migration_request(
+        connection: sqlite3.Connection, request: CryptoMigrationRequestRecord
+    ) -> None:
+        encoded = request.model_dump_json()
+        connection.execute(
+            "INSERT INTO crypto_migration_requests(request_id,asset_id,status,record_json) "
+            "VALUES(?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET "
+            "status=excluded.status,record_json=excluded.record_json",
+            (request.request_id, request.asset_id, request.status.value, encoded),
+        )
+        connection.execute(
+            "INSERT INTO crypto_migration_request_history(request_id,record_json) VALUES(?,?)",
+            (request.request_id, encoded),
+        )
+
+    @classmethod
+    def _stale_crypto_migration_requests(
+        cls,
+        connection: sqlite3.Connection,
+        *,
+        asset_id: str,
+        source_revision: int,
+        stale_at: datetime,
+        except_request_id: str | None = None,
+    ) -> None:
+        rows = connection.execute(
+            "SELECT record_json FROM crypto_migration_requests WHERE asset_id=? "
+            "AND status IN (?,?)",
+            (
+                asset_id,
+                CryptoMigrationRequestStatus.PENDING.value,
+                CryptoMigrationRequestStatus.APPROVED.value,
+            ),
+        ).fetchall()
+        for row in rows:
+            request = CryptoMigrationRequestRecord.model_validate_json(row["record_json"])
+            if (
+                request.source_revision == source_revision
+                and request.request_id != except_request_id
+            ):
+                stale = request.model_copy(
+                    update={
+                        "status": CryptoMigrationRequestStatus.STALE,
+                        "reviewed_at": stale_at,
+                        "review_reason": "Inventory revision changed before approval was applied",
+                    }
+                )
+                cls._save_crypto_migration_request(connection, stale)
+
+    @_serialized
+    def submit_crypto_migration_request(
+        self,
+        request: CryptoMigrationRequestRecord,
+    ) -> CryptoMigrationRequestRecord:
+        if request.status != CryptoMigrationRequestStatus.PENDING:
+            raise ValueError("new migration requests must be pending")
+        if request.target_state not in {
+            CryptoMigrationState.MIGRATED,
+            CryptoMigrationState.ACCEPTED_RISK,
+            CryptoMigrationState.RETIRED,
+        }:
+            raise ValueError("approval is reserved for consequential migration states")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing_request = connection.execute(
+                "SELECT record_json FROM crypto_migration_requests WHERE request_id=?",
+                (request.request_id,),
+            ).fetchone()
+            if existing_request:
+                saved = CryptoMigrationRequestRecord.model_validate_json(
+                    existing_request["record_json"]
+                )
+                if (
+                    saved.asset_id,
+                    saved.source_revision,
+                    saved.target_state,
+                    saved.rationale,
+                    saved.evidence_refs,
+                    saved.requested_by,
+                ) == (
+                    request.asset_id,
+                    request.source_revision,
+                    request.target_state,
+                    request.rationale,
+                    request.evidence_refs,
+                    request.requested_by,
+                ):
+                    connection.execute("COMMIT")
+                    return saved
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_ID_CONFLICT")
+            current = connection.execute(
+                "SELECT revision,snapshot_json FROM crypto_inventory_current WHERE asset_id=?",
+                (request.asset_id,),
+            ).fetchone()
+            if not current or int(current["revision"]) != request.source_revision:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+            current_record = CryptoInventorySnapshot.model_validate_json(
+                current["snapshot_json"]
+            ).record
+            try:
+                validate_crypto_migration_transition(
+                    current_record.migration_state.value, request.target_state.value
+                )
+            except ValueError as error:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict(str(error)) from error
+            try:
+                self._save_crypto_migration_request(connection, request)
+            except sqlite3.IntegrityError as error:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_ALREADY_PENDING") from error
+            connection.execute("COMMIT")
+        return request
+
+    @_serialized
+    def review_crypto_migration_request(
+        self,
+        request_id: str,
+        *,
+        reviewer: str,
+        approved: bool,
+        reason: str,
+        reviewed_at: datetime,
+    ) -> CryptoMigrationRequestRecord:
+        if not reviewer.strip() or not reason.strip() or reviewed_at.utcoffset() is None:
+            raise ValueError("reviewer, reason, and aware review time are required")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT record_json FROM crypto_migration_requests WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if not row:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_NOT_FOUND")
+            request = CryptoMigrationRequestRecord.model_validate_json(row["record_json"])
+            if request.status != CryptoMigrationRequestStatus.PENDING:
+                if request.status == CryptoMigrationRequestStatus.STALE:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_STALE")
+                expected_status = (
+                    CryptoMigrationRequestStatus.APPROVED
+                    if approved
+                    else CryptoMigrationRequestStatus.REJECTED
+                )
+                if (
+                    request.status
+                    in {
+                        CryptoMigrationRequestStatus.APPROVED,
+                        CryptoMigrationRequestStatus.REJECTED,
+                        CryptoMigrationRequestStatus.APPLIED,
+                    }
+                    and request.reviewed_by == reviewer
+                    and request.review_reason == reason
+                    and (
+                        request.status == expected_status
+                        or (request.status == CryptoMigrationRequestStatus.APPLIED and approved)
+                    )
+                ):
+                    connection.execute("COMMIT")
+                    return request
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_NOT_PENDING")
+            if reviewer == request.requested_by:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_MIGRATION_SEPARATION_OF_DUTIES")
+            current = connection.execute(
+                "SELECT revision FROM crypto_inventory_current WHERE asset_id=?",
+                (request.asset_id,),
+            ).fetchone()
+            if not current or int(current["revision"]) != request.source_revision:
+                updated = request.model_copy(
+                    update={
+                        "status": CryptoMigrationRequestStatus.STALE,
+                        "reviewed_by": reviewer,
+                        "reviewed_at": reviewed_at,
+                        "review_reason": "Inventory revision changed before review",
+                    }
+                )
+                self._save_crypto_migration_request(connection, updated)
+                connection.execute("COMMIT")
+                raise LifecycleConflict("CRYPTO_MIGRATION_REQUEST_STALE")
+            updated = request.model_copy(
+                update={
+                    "status": (
+                        CryptoMigrationRequestStatus.APPROVED
+                        if approved
+                        else CryptoMigrationRequestStatus.REJECTED
+                    ),
+                    "reviewed_by": reviewer,
+                    "reviewed_at": reviewed_at,
+                    "review_reason": reason,
+                }
+            )
+            self._save_crypto_migration_request(connection, updated)
+            connection.execute("COMMIT")
+        return updated
+
+    @_serialized
+    def crypto_migration_request(self, request_id: str) -> CryptoMigrationRequestRecord | None:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT record_json FROM crypto_migration_requests WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        return CryptoMigrationRequestRecord.model_validate_json(row["record_json"]) if row else None
+
+    @_serialized
+    def crypto_migration_requests(self, asset_id: str) -> tuple[CryptoMigrationRequestRecord, ...]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT history.record_json FROM crypto_migration_request_history AS history "
+                "JOIN crypto_migration_requests AS request USING(request_id) "
+                "WHERE request.asset_id=? ORDER BY history.sequence",
+                (asset_id,),
+            ).fetchall()
+        return tuple(
+            CryptoMigrationRequestRecord.model_validate_json(row["record_json"]) for row in rows
+        )
 
     @_serialized
     def write_crypto_inventory(
@@ -132,11 +376,13 @@ class LifecycleStore:
         expected_revision: int | None,
         recorded_at: datetime,
         recorded_by: str,
+        approval_request_id: str | None = None,
     ) -> tuple[CryptoInventorySnapshot, bool]:
         """Append a versioned inventory snapshot using optimistic concurrency."""
         if recorded_at.utcoffset() is None or not recorded_by.strip():
             raise ValueError("inventory timestamp must be aware and actor is required")
         encoded_record = record.model_dump_json()
+        approval_to_apply: CryptoMigrationRequestRecord | None = None
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = connection.execute(
@@ -151,11 +397,60 @@ class LifecycleStore:
                 if expected_revision != int(current["revision"]):
                     connection.execute("ROLLBACK")
                     raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+                if existing.record.migration_state != record.migration_state:
+                    try:
+                        validate_crypto_migration_transition(
+                            existing.record.migration_state.value,
+                            record.migration_state.value,
+                        )
+                    except ValueError as error:
+                        connection.execute("ROLLBACK")
+                        raise LifecycleConflict(str(error)) from error
+                    needs_approval = record.migration_state in {
+                        CryptoMigrationState.MIGRATED,
+                        CryptoMigrationState.ACCEPTED_RISK,
+                        CryptoMigrationState.RETIRED,
+                    }
+                    if needs_approval:
+                        if not approval_request_id:
+                            connection.execute("ROLLBACK")
+                            raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_REQUIRED")
+                        row = connection.execute(
+                            "SELECT record_json FROM crypto_migration_requests WHERE request_id=?",
+                            (approval_request_id,),
+                        ).fetchone()
+                        approval = (
+                            CryptoMigrationRequestRecord.model_validate_json(row["record_json"])
+                            if row
+                            else None
+                        )
+                        if (
+                            approval is None
+                            or approval.status != CryptoMigrationRequestStatus.APPROVED
+                            or approval.asset_id != record.asset_id
+                            or approval.source_revision != int(current["revision"])
+                            or approval.target_state != record.migration_state
+                        ):
+                            connection.execute("ROLLBACK")
+                            raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_INVALID")
+                        approval_to_apply = approval
+                    elif approval_request_id:
+                        connection.execute("ROLLBACK")
+                        raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_NOT_REQUIRED")
+                elif approval_request_id:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_NOT_REQUIRED")
                 revision = int(current["revision"]) + 1
             else:
                 if expected_revision is not None:
                     connection.execute("ROLLBACK")
                     raise LifecycleConflict("CRYPTO_INVENTORY_REVISION_CONFLICT")
+                if record.migration_state != CryptoMigrationState.DISCOVERED:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_INVENTORY_MUST_START_DISCOVERED")
+                if approval_request_id:
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("CRYPTO_MIGRATION_APPROVAL_INVALID")
                 revision = 1
             snapshot = CryptoInventorySnapshot(
                 record=record,
@@ -175,6 +470,22 @@ class LifecycleStore:
                 "revision=excluded.revision,snapshot_json=excluded.snapshot_json",
                 (record.asset_id, revision, snapshot_json),
             )
+            if approval_to_apply:
+                applied = approval_to_apply.model_copy(
+                    update={
+                        "status": CryptoMigrationRequestStatus.APPLIED,
+                        "applied_revision": revision,
+                    }
+                )
+                self._save_crypto_migration_request(connection, applied)
+            if current:
+                self._stale_crypto_migration_requests(
+                    connection,
+                    asset_id=record.asset_id,
+                    source_revision=int(current["revision"]),
+                    stale_at=recorded_at,
+                    except_request_id=approval_request_id,
+                )
             connection.execute("COMMIT")
         return snapshot, True
 

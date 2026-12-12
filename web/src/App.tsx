@@ -404,7 +404,7 @@ function App() {
                 ],
                 [
                   "Crypto inventory records",
-                  "Operator-supplied metadata has versioned history in the local API; the static Vercel workspace is read-only and does not claim deployed PQC.",
+                  "Operator-supplied metadata has versioned history in the local API; consequential migration states require a second credential, and this static Vercel workspace is read-only.",
                 ],
                 [
                   "Idempotent reservation",

@@ -21,6 +21,9 @@ from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnap
 from continuity.models import (
     CryptoInventoryAssessmentRequest,
     CryptoInventoryWriteRequest,
+    CryptoMigrationRequestRecord,
+    CryptoMigrationRequestSubmission,
+    CryptoMigrationReviewRequest,
     Decision,
     EvidenceBundle,
     ExecutionReceipt,
@@ -48,6 +51,7 @@ API_SCOPES = frozenset(
         "crypto:assess",
         "crypto:read",
         "crypto:write",
+        "crypto:approve",
     }
 )
 
@@ -144,9 +148,7 @@ def _service_from_environment() -> ApiService:
     try:
         configured = json.loads(raw_credentials)
         credentials = {
-            token_id: ApiCredential(
-                token=entry["token"], scopes=frozenset(entry["scopes"])
-            )
+            token_id: ApiCredential(token=entry["token"], scopes=frozenset(entry["scopes"]))
             for token_id, entry in configured.items()
         }
         public_key = bytes.fromhex(raw_public_key)
@@ -205,6 +207,7 @@ def create_app(
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if (credentials is None) != (trusted_public_key is None):
         raise ValueError("credentials and trusted_public_key must be provided together")
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         yield
@@ -444,10 +447,64 @@ def create_app(
                 expected_revision=payload.expected_revision,
                 recorded_at=principal.service.clock(),
                 recorded_by=principal.credential_id,
+                approval_request_id=payload.approval_request_id,
             )
         except LifecycleConflict as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
         return {"snapshot": snapshot.model_dump(mode="json"), "accepted": accepted}
+
+    @api.post("/v1/crypto/inventory/{asset_id}/migration-requests")
+    def request_crypto_migration(
+        asset_id: str,
+        payload: CryptoMigrationRequestSubmission,
+        principal: ApiPrincipal = Depends(require_principal("crypto:write")),
+    ) -> CryptoMigrationRequestRecord:
+        try:
+            request_record = CryptoMigrationRequestRecord(
+                request_id=payload.request_id,
+                asset_id=asset_id,
+                source_revision=payload.expected_revision,
+                target_state=payload.target_state,
+                rationale=payload.rationale,
+                evidence_refs=payload.evidence_refs,
+                requested_by=principal.credential_id,
+                requested_at=principal.service.clock(),
+            )
+            return principal.service.store.submit_crypto_migration_request(request_record)
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+    @api.post("/v1/crypto/migration-requests/{request_id}/review")
+    def review_crypto_migration(
+        request_id: str,
+        payload: CryptoMigrationReviewRequest,
+        principal: ApiPrincipal = Depends(require_principal("crypto:approve")),
+    ) -> CryptoMigrationRequestRecord:
+        try:
+            return principal.service.store.review_crypto_migration_request(
+                request_id,
+                reviewer=principal.credential_id,
+                approved=payload.decision == "APPROVE",
+                reason=payload.reason,
+                reviewed_at=principal.service.clock(),
+            )
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+
+    @api.get("/v1/crypto/inventory/{asset_id}/migration-requests")
+    def inspect_crypto_migration_requests(
+        asset_id: str,
+        principal: ApiPrincipal = Depends(require_principal("crypto:read")),
+    ) -> dict[str, object]:
+        history = principal.service.store.crypto_migration_requests(asset_id)
+        if not history:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="asset requests not found"
+            )
+        return {
+            "asset_id": asset_id,
+            "history": [item.model_dump(mode="json") for item in history],
+        }
 
     @api.get("/v1/crypto/inventory/{asset_id}/history")
     def inspect_crypto_inventory_history(

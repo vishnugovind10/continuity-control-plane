@@ -20,8 +20,23 @@ VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     "COMPENSATION_REQUIRED": frozenset(),
 }
 
+CRYPTO_MIGRATION_TRANSITIONS: dict[str, frozenset[str]] = {
+    "DISCOVERED": frozenset({"PLANNED", "ACCEPTED_RISK", "RETIRED"}),
+    "PLANNED": frozenset({"IN_PROGRESS", "ACCEPTED_RISK", "RETIRED"}),
+    "IN_PROGRESS": frozenset({"MIGRATED", "ACCEPTED_RISK", "RETIRED"}),
+    "MIGRATED": frozenset({"RETIRED"}),
+    "ACCEPTED_RISK": frozenset({"PLANNED", "IN_PROGRESS", "MIGRATED", "RETIRED"}),
+    "RETIRED": frozenset(),
+}
+
 
 def validate_transition(previous_state: str, next_state: str) -> None:
     """Raise ValueError for unknown or invalid lifecycle transitions."""
     if next_state not in VALID_TRANSITIONS.get(previous_state, frozenset()):
         raise ValueError(f"invalid lifecycle transition: {previous_state} -> {next_state}")
+
+
+def validate_crypto_migration_transition(previous_state: str, next_state: str) -> None:
+    """Raise ValueError when a cryptographic inventory state transition is invalid."""
+    if next_state not in CRYPTO_MIGRATION_TRANSITIONS.get(previous_state, frozenset()):
+        raise ValueError("INVALID_CRYPTO_MIGRATION_TRANSITION")

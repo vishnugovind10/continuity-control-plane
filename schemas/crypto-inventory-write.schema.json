@@ -149,6 +149,18 @@
   },
   "additionalProperties": false,
   "properties": {
+    "approval_request_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approval Request Id"
+    },
     "expected_revision": {
       "anyOf": [
         {

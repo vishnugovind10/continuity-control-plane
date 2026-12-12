@@ -188,10 +188,14 @@ class CryptoInventoryRecord(StrictModel):
     def validate_migration_fields(self) -> CryptoInventoryRecord:
         if self.asset_id in self.dependencies:
             raise ValueError("crypto asset cannot depend on itself")
-        if self.migration_state in {
-            CryptoMigrationState.PLANNED,
-            CryptoMigrationState.IN_PROGRESS,
-        } and not self.target_algorithm:
+        if (
+            self.migration_state
+            in {
+                CryptoMigrationState.PLANNED,
+                CryptoMigrationState.IN_PROGRESS,
+            }
+            and not self.target_algorithm
+        ):
             raise ValueError("planned migrations require a target algorithm identifier")
         return self
 
@@ -206,6 +210,44 @@ class CryptoInventorySnapshot(StrictModel):
 class CryptoInventoryWriteRequest(StrictModel):
     record: CryptoInventoryRecord
     expected_revision: int | None = Field(default=None, ge=1)
+    approval_request_id: str | None = None
+
+
+class CryptoMigrationRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    APPLIED = "APPLIED"
+    STALE = "STALE"
+
+
+class CryptoMigrationRequestSubmission(StrictModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=1)
+    target_state: CryptoMigrationState
+    rationale: str = Field(min_length=10, max_length=2000)
+    evidence_refs: tuple[str, ...] = Field(min_length=1)
+
+
+class CryptoMigrationRequestRecord(StrictModel):
+    request_id: str = Field(min_length=1)
+    asset_id: str = Field(min_length=1)
+    source_revision: int = Field(ge=1)
+    target_state: CryptoMigrationState
+    rationale: str = Field(min_length=10, max_length=2000)
+    evidence_refs: tuple[str, ...] = Field(min_length=1)
+    requested_by: str = Field(min_length=1)
+    requested_at: datetime
+    status: CryptoMigrationRequestStatus = CryptoMigrationRequestStatus.PENDING
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_reason: str | None = None
+    applied_revision: int | None = Field(default=None, ge=1)
+
+
+class CryptoMigrationReviewRequest(StrictModel):
+    decision: Literal["APPROVE", "REJECT"]
+    reason: str = Field(min_length=10, max_length=2000)
 
 
 class CryptoInventoryAssessmentRequest(StrictModel):

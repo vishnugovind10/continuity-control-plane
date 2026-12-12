@@ -19,6 +19,7 @@ FULL_SCOPES = frozenset(
         "crypto:assess",
         "crypto:read",
         "crypto:write",
+        "crypto:approve",
     }
 )
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
@@ -140,20 +141,14 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         evaluated = client.post("/v1/intents/evaluate", json=request, headers=headers)
         assert evaluated.status_code == 200
         assert evaluated.json()["outcome"] == "GO"
-        inspected_decision = client.get(
-            f"/v1/decisions/{intent.intent_id}", headers=headers
-        )
+        inspected_decision = client.get(f"/v1/decisions/{intent.intent_id}", headers=headers)
         assert inspected_decision.json()["decision_id"] == evaluated.json()["decision_id"]
 
         execution_request = {**request, "idempotency_key": "api-flow-key"}
-        executed = client.post(
-            "/v1/intents/execute", json=execution_request, headers=headers
-        )
+        executed = client.post("/v1/intents/execute", json=execution_request, headers=headers)
         assert executed.status_code == 200
         assert executed.json()["state"] == "CONFIRMED"
-        duplicate = client.post(
-            "/v1/intents/execute", json=execution_request, headers=headers
-        )
+        duplicate = client.post("/v1/intents/execute", json=execution_request, headers=headers)
         assert duplicate.json() == executed.json()
         state = client.get(f"/v1/intents/{intent.intent_id}/state", headers=headers)
         assert state.status_code == 200
@@ -261,7 +256,7 @@ def test_crypto_inventory_is_versioned_attributed_and_persistent(tmp_path) -> No
         "key_reference": "sha256:opaque-test-reference",
         "provider": "institution-managed",
         "dependencies": [],
-        "migration_state": "PLANNED",
+        "migration_state": "DISCOVERED",
         "discovered_at": NOW.isoformat(),
         "last_verified_at": NOW.isoformat(),
         "target_algorithm": "institution-defined-target-profile",
@@ -284,7 +279,7 @@ def test_crypto_inventory_is_versioned_attributed_and_persistent(tmp_path) -> No
         )
         assert replay.json()["accepted"] is False
 
-        updated_record = {**record, "migration_state": "IN_PROGRESS"}
+        updated_record = {**record, "migration_state": "PLANNED"}
         updated = client.put(
             "/v1/crypto/inventory/persistent-key-service",
             json={"record": updated_record, "expected_revision": 1},
@@ -326,9 +321,12 @@ def test_crypto_inventory_read_and_write_scopes_are_separate(tmp_path) -> None:
     }
     app, _ = _app(tmp_path, credentials=read_credential)
     with TestClient(app) as client:
-        assert client.get(
-            "/v1/crypto/inventory", headers=_authorization(read_credential["reader"].token)
-        ).status_code == 200
+        assert (
+            client.get(
+                "/v1/crypto/inventory", headers=_authorization(read_credential["reader"].token)
+            ).status_code
+            == 200
+        )
         response = client.put(
             "/v1/crypto/inventory/asset",
             json={
@@ -350,3 +348,282 @@ def test_crypto_inventory_read_and_write_scopes_are_separate(tmp_path) -> None:
         )
         assert response.status_code == 403
 
+
+def test_sensitive_crypto_migration_requires_a_second_credential(tmp_path) -> None:
+    writer_token = "migration-writer-token-with-more-than-32-characters"
+    reviewer_token = "migration-reviewer-token-with-more-than-32-characters"
+    credentials = {
+        "migration-writer": ApiCredential(
+            writer_token, frozenset({"crypto:read", "crypto:write", "crypto:approve"})
+        ),
+        "migration-reviewer": ApiCredential(
+            reviewer_token, frozenset({"crypto:read", "crypto:approve"})
+        ),
+    }
+    app, _ = _app(tmp_path, credentials=credentials)
+    base_record = {
+        "asset_id": "approval-gated-signer",
+        "component": "transaction signer",
+        "owner": "security",
+        "environment": "production",
+        "purpose": "sign institutional operations",
+        "algorithm_identifier": "example-signature-algorithm",
+        "primitive": "digital-signature",
+        "provider": "institution-managed",
+        "dependencies": [],
+        "migration_state": "DISCOVERED",
+        "discovered_at": NOW.isoformat(),
+        "last_verified_at": NOW.isoformat(),
+        "evidence_refs": ["inventory-review"],
+    }
+    writer_headers = _authorization(writer_token)
+    reviewer_headers = _authorization(reviewer_token)
+    asset_path = "/v1/crypto/inventory/approval-gated-signer"
+    with TestClient(app) as client:
+        created = client.put(asset_path, json={"record": base_record}, headers=writer_headers)
+        assert created.status_code == 200
+        planned = client.put(
+            asset_path,
+            json={
+                "record": {
+                    **base_record,
+                    "migration_state": "PLANNED",
+                    "target_algorithm": "institution-defined-target-profile",
+                    "target_date": "2027-06-30T00:00:00Z",
+                },
+                "expected_revision": 1,
+            },
+            headers=writer_headers,
+        )
+        assert planned.status_code == 200
+        in_progress_record = {
+            **base_record,
+            "migration_state": "IN_PROGRESS",
+            "target_algorithm": "institution-defined-target-profile",
+            "target_date": "2027-06-30T00:00:00Z",
+        }
+        in_progress = client.put(
+            asset_path,
+            json={"record": in_progress_record, "expected_revision": 2},
+            headers=writer_headers,
+        )
+        assert in_progress.status_code == 200
+        migrated_record = {**in_progress_record, "migration_state": "MIGRATED"}
+        direct = client.put(
+            asset_path,
+            json={"record": migrated_record, "expected_revision": 3},
+            headers=writer_headers,
+        )
+        assert direct.status_code == 409
+        assert direct.json()["detail"] == "CRYPTO_MIGRATION_APPROVAL_REQUIRED"
+
+        requested = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": "migration-change-17",
+                "expected_revision": 3,
+                "target_state": "MIGRATED",
+                "rationale": "Completion evidence reviewed for the target profile.",
+                "evidence_refs": ["change-record-2026-17"],
+            },
+            headers=writer_headers,
+        )
+        assert requested.status_code == 200
+        request_id = requested.json()["request_id"]
+        review_queue = client.get(
+            f"{asset_path}/migration-requests", headers=reviewer_headers
+        )
+        assert review_queue.status_code == 200
+        assert review_queue.json()["history"][-1]["rationale"] == (
+            "Completion evidence reviewed for the target profile."
+        )
+        duplicate_request = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": request_id,
+                "expected_revision": 3,
+                "target_state": "MIGRATED",
+                "rationale": "Completion evidence reviewed for the target profile.",
+                "evidence_refs": ["change-record-2026-17"],
+            },
+            headers=writer_headers,
+        )
+        assert duplicate_request.status_code == 200
+        assert duplicate_request.json()["status"] == "PENDING"
+        conflicting_request_id = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": request_id,
+                "expected_revision": 3,
+                "target_state": "MIGRATED",
+                "rationale": "This changed payload must not reuse the request ID.",
+                "evidence_refs": ["change-record-2026-17"],
+            },
+            headers=writer_headers,
+        )
+        assert conflicting_request_id.status_code == 409
+        changed_record = {**in_progress_record, "owner": "security-team"}
+        changed = client.put(
+            asset_path,
+            json={"record": changed_record, "expected_revision": 3},
+            headers=writer_headers,
+        )
+        assert changed.status_code == 200
+        stale_review = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "Review the old revision now."},
+            headers=reviewer_headers,
+        )
+        assert stale_review.status_code == 409
+        assert stale_review.json()["detail"] == "CRYPTO_MIGRATION_REQUEST_STALE"
+
+        request_id = "migration-change-18"
+        requested = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": request_id,
+                "expected_revision": 4,
+                "target_state": "MIGRATED",
+                "rationale": "Updated completion evidence covers the current revision.",
+                "evidence_refs": ["change-record-2026-18"],
+            },
+            headers=writer_headers,
+        )
+        assert requested.status_code == 200
+        self_review = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "I approve this change after review."},
+            headers=writer_headers,
+        )
+        assert self_review.status_code == 409
+        assert self_review.json()["detail"] == "CRYPTO_MIGRATION_SEPARATION_OF_DUTIES"
+
+        approved = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "Independent evidence was reviewed."},
+            headers=reviewer_headers,
+        )
+        assert approved.status_code == 200
+        approval_replay = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "Independent evidence was reviewed."},
+            headers=reviewer_headers,
+        )
+        assert approval_replay.status_code == 200
+        assert approval_replay.json()["status"] == "APPROVED"
+        updated_after_approval = {**changed_record, "owner": "security-team-2"}
+        changed_again = client.put(
+            asset_path,
+            json={"record": updated_after_approval, "expected_revision": 4},
+            headers=writer_headers,
+        )
+        assert changed_again.status_code == 200
+        stale_approved = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "Independent evidence was reviewed."},
+            headers=reviewer_headers,
+        )
+        assert stale_approved.status_code == 409
+        assert stale_approved.json()["detail"] == "CRYPTO_MIGRATION_REQUEST_STALE"
+
+        request_id = "migration-change-19"
+        replacement = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": request_id,
+                "expected_revision": 5,
+                "target_state": "MIGRATED",
+                "rationale": "Evidence revalidated against the latest inventory revision.",
+                "evidence_refs": ["change-record-2026-19"],
+            },
+            headers=writer_headers,
+        )
+        assert replacement.status_code == 200
+        replacement_approval = client.post(
+            f"/v1/crypto/migration-requests/{request_id}/review",
+            json={"decision": "APPROVE", "reason": "Latest revision was independently checked."},
+            headers=reviewer_headers,
+        )
+        assert replacement_approval.status_code == 200
+        migrated_record = {**updated_after_approval, "migration_state": "MIGRATED"}
+        applied = client.put(
+            asset_path,
+            json={
+                "record": migrated_record,
+                "expected_revision": 5,
+                "approval_request_id": request_id,
+            },
+            headers=writer_headers,
+        )
+        assert applied.status_code == 200
+        assert applied.json()["snapshot"]["revision"] == 6
+        applied_replay = client.put(
+            asset_path,
+            json={
+                "record": migrated_record,
+                "expected_revision": 5,
+                "approval_request_id": request_id,
+            },
+            headers=writer_headers,
+        )
+        assert applied_replay.json()["accepted"] is False
+        assert (
+            client.put(
+                asset_path,
+                json={
+                    "record": {**migrated_record, "owner": "changed"},
+                    "expected_revision": 5,
+                    "approval_request_id": request_id,
+                },
+                headers=writer_headers,
+            ).status_code
+            == 409
+        )
+        retirement = client.post(
+            f"{asset_path}/migration-requests",
+            json={
+                "request_id": "migration-change-20",
+                "expected_revision": 6,
+                "target_state": "RETIRED",
+                "rationale": "Retire this entry after system decommissioning.",
+                "evidence_refs": ["decommission-record-1"],
+            },
+            headers=writer_headers,
+        )
+        assert retirement.status_code == 200
+        rejected = client.post(
+            "/v1/crypto/migration-requests/migration-change-20/review",
+            json={"decision": "REJECT", "reason": "Retirement evidence is incomplete."},
+            headers=reviewer_headers,
+        )
+        assert rejected.status_code == 200
+        retirement_attempt = client.put(
+            asset_path,
+            json={
+                "record": {**migrated_record, "migration_state": "RETIRED"},
+                "expected_revision": 6,
+                "approval_request_id": "migration-change-20",
+            },
+            headers=writer_headers,
+        )
+        assert retirement_attempt.status_code == 409
+
+        history = client.get(f"{asset_path}/migration-requests", headers=writer_headers)
+        assert [item["status"] for item in history.json()["history"]] == [
+            "PENDING",
+            "STALE",
+            "PENDING",
+            "APPROVED",
+            "STALE",
+            "PENDING",
+            "APPROVED",
+            "APPLIED",
+            "PENDING",
+            "REJECTED",
+        ]
+
+    reopened, _ = _app(tmp_path, credentials=credentials)
+    with TestClient(reopened) as client:
+        restored = client.get(f"{asset_path}/migration-requests", headers=writer_headers)
+        assert restored.status_code == 200
+        assert [item["status"] for item in restored.json()["history"]][-1] == "REJECTED"

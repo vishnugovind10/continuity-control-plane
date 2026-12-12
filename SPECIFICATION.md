@@ -40,7 +40,18 @@ Adapters map provider-specific finality and execution semantics into the common 
 
 ## Cryptographic inventory boundary
 
-`CryptoInventoryRecord` is operator-supplied, versioned metadata for a cryptographic component, its owner, environment, purpose, algorithm identifier, provider, dependencies and migration state. It may include an opaque key reference but must never contain private key material. The deterministic assessment checks record freshness, duplicate IDs, missing evidence references, unresolved dependency IDs, dependency cycles and overdue or incomplete migration targets. `COMPLETE` means those metadata checks found no gaps; it does not mean an algorithm is safe, a system was independently discovered, or PQC is deployed. See [crypto inventory example](examples/crypto-inventory.json).
+`CryptoInventoryRecord` is operator-supplied, versioned metadata for a cryptographic component, its owner, environment, purpose, algorithm identifier, provider, dependencies and migration state. It may include an opaque key reference but must never contain private key material. The deterministic assessment checks record freshness, duplicate IDs, missing evidence references, unresolved dependency IDs, dependency cycles and overdue or incomplete migration targets. `COMPLETE` means those metadata checks found no gaps; it does not mean an algorithm is safe, a system was independently discovered, or PQC is deployed. Inventory transitions follow a finite state model; `MIGRATED`, `ACCEPTED_RISK` and `RETIRED` require a second configured credential's approval bound to the current revision. This is credential-label separation, not verified human separation of duties. See [crypto inventory example](examples/crypto-inventory.json) and [API workflow](docs/implementation/API.md).
+
+Allowed migration transitions are:
+
+| Current state | Allowed next states |
+| --- | --- |
+| `DISCOVERED` | `PLANNED`, `ACCEPTED_RISK`, `RETIRED` |
+| `PLANNED` | `IN_PROGRESS`, `ACCEPTED_RISK`, `RETIRED` |
+| `IN_PROGRESS` | `MIGRATED`, `ACCEPTED_RISK`, `RETIRED` |
+| `MIGRATED` | `RETIRED` |
+| `ACCEPTED_RISK` | `PLANNED`, `IN_PROGRESS`, `MIGRATED`, `RETIRED` |
+| `RETIRED` | none |
 
 ## Reconciliation statuses
 

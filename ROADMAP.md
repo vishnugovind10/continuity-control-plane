@@ -12,9 +12,9 @@ Implemented: operator-recorded resolution of unknown outcomes without redispatch
 
 Implemented: authenticated FastAPI reference boundary with per-token scopes, fail-closed deployment configuration, durable local evaluations/observations, fixture-only execution, inspection, reconciliation and synthetic evidence routes. See `docs/implementation/API.md`; production identity, tenant isolation and live adapters remain deployment work.
 
-Implemented: operator-supplied cryptographic inventory and migration records with freshness, dependency-reference and cycle, evidence, and overdue-target checks; the API persists versioned snapshots with revision conflicts and application-level history attributed to local token IDs. This does not scan systems or validate algorithm strength. See `examples/crypto-inventory.json` and `continuity assess-crypto-inventory`.
+Implemented: operator-supplied cryptographic inventory and migration records with freshness, dependency-reference and cycle, evidence, and overdue-target checks; the API persists versioned snapshots with revision conflicts and application-level history attributed to local token IDs. Consequential state transitions use revision-bound, second-credential approval and stale approvals are invalidated when inventory changes. This does not scan systems or validate algorithm strength. See `examples/crypto-inventory.json` and `continuity assess-crypto-inventory`.
 
-1. Add approval and ownership workflows plus externally verified discovery adapters.
+1. Add inventory ownership workflows and externally verified discovery adapters.
 
 ## Out of scope for the first release
 

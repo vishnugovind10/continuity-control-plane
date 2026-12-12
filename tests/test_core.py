@@ -32,6 +32,10 @@ from continuity.models import (
     CryptoInventoryAssessmentRequest,
     CryptoInventoryRecord,
     CryptoInventorySnapshot,
+    CryptoInventoryWriteRequest,
+    CryptoMigrationRequestRecord,
+    CryptoMigrationRequestSubmission,
+    CryptoMigrationReviewRequest,
     CustomerProfile,
     Decision,
     DecisionKind,
@@ -618,8 +622,12 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "customer-profile.schema.json": CustomerProfile,
         "crypto-inventory-record.schema.json": CryptoInventoryRecord,
         "crypto-inventory-snapshot.schema.json": CryptoInventorySnapshot,
+        "crypto-inventory-write.schema.json": CryptoInventoryWriteRequest,
         "crypto-inventory-assessment-request.schema.json": CryptoInventoryAssessmentRequest,
         "crypto-inventory-assessment.schema.json": CryptoInventoryAssessment,
+        "crypto-migration-request-record.schema.json": CryptoMigrationRequestRecord,
+        "crypto-migration-request-submission.schema.json": CryptoMigrationRequestSubmission,
+        "crypto-migration-review-request.schema.json": CryptoMigrationReviewRequest,
     }
     root = Path(__file__).parents[1] / "schemas"
     for filename, model in schemas.items():
