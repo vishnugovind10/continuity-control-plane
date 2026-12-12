@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-12
 
 - The environment-based API host can now opt into the idempotent HTTPS execution adapter; configuration requires a trusted operational snapshot source and one provisioned tenant, and ambiguous outcomes remain unknown without redispatch.
 - Added a tenant-bound HTTPS recovery evidence reader and environment configuration for maker-checker approvals; signed statements are checked against distinct tenant-scoped source keys and existing freshness/quorum rules.
@@ -12,6 +12,13 @@
 - Added a reusable Ed25519 recovery evidence adapter with per-reference source quorum checks, tenant-scoped reader contract, signed statement schemas and offline verification.
 - Added tenant-scoped reconciliation persistence, input/result records, and paginated latest/history API reads.
 - Added a SHA-256 hash chain for reconciliation history and an offline verifier with optional externally anchored head checking; legacy history migrates on first open.
+- Added an integrated deployment profile that requires OIDC, an explicit tenant and client allowlist, trusted operational and ledger sources, provider execution, and signed recovery verification with tenant-scoped keys.
+- Added SQLite backup, offline verification, restore-to-new-file and external audit checkpoint archiving commands. Audit jobs support OIDC client credentials with mounted secret files.
+- Added tenant onboarding, environment templates, Compose secret mounts, deployment configuration checks and Vercel client setup guidance.
+- Added institution-specific public Vercel build defaults for API and OIDC settings, with build-time validation and browser session-scoped connection settings.
+- Added scoped Prometheus metrics, bounded per-process API concurrency and owner-only local database file permissions.
+- Hardened the institutional snapshot adapter so a provider's freshness boolean cannot replace timestamped, source-attributed observations.
+- Added tests for OIDC audit-token requests, CLI authentication-mode selection and malformed token responses.
 
 ## 0.1.0 — 2026-12-12
 
