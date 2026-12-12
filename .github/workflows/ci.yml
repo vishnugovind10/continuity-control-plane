@@ -21,7 +21,7 @@ jobs:
       - run: pip-audit
       - run: continuity run-all --output-dir artifacts
       - run: for f in artifacts/*.json; do continuity verify-evidence "$f"; done
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
