@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -24,23 +24,45 @@ class StrictModel(BaseModel):
 
 
 class Intent(StrictModel):
-    intent_id: str
-    intent_type: str
-    initiator: str
-    beneficiary: str
-    resource_id: str
-    action: str
-    asset: str
+    intent_id: str = Field(min_length=1, max_length=256)
+    intent_type: str = Field(min_length=1, max_length=256)
+    initiator: str = Field(min_length=1, max_length=256)
+    beneficiary: str = Field(min_length=1, max_length=256)
+    resource_id: str = Field(min_length=1, max_length=256)
+    action: str = Field(min_length=1, max_length=256)
+    asset: str = Field(min_length=1, max_length=256)
     amount: Decimal = Field(gt=0)
-    unit: str
-    domain: str
+    unit: str = Field(min_length=1, max_length=256)
+    domain: str = Field(min_length=1, max_length=256)
     created_at: datetime
     expires_at: datetime
-    correlation_id: str
-    evidence_refs: tuple[str, ...] = ()
+    correlation_id: str = Field(min_length=1, max_length=256)
+    evidence_refs: tuple[Annotated[str, Field(min_length=1, max_length=512)], ...] = Field(
+        default=(), max_length=128
+    )
 
     @model_validator(mode="after")
     def expiry_after_creation(self) -> Intent:
+        required_text = (
+            "intent_id",
+            "intent_type",
+            "initiator",
+            "beneficiary",
+            "resource_id",
+            "action",
+            "asset",
+            "unit",
+            "domain",
+            "correlation_id",
+        )
+        for field_name in required_text:
+            value = getattr(self, field_name)
+            if not value.strip():
+                raise ValueError(f"{field_name} must not be empty or whitespace")
+        if any(not reference.strip() for reference in self.evidence_refs):
+            raise ValueError("evidence references must contain 1 to 512 non-whitespace characters")
+        if len(self.evidence_refs) != len(set(self.evidence_refs)):
+            raise ValueError("evidence references must be unique")
         if self.expires_at <= self.created_at:
             raise ValueError("expires_at must be later than created_at")
         return self

@@ -1,37 +1,10 @@
 {
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "default": "1.0",
-      "title": "Schema Version",
-      "type": "string"
-    },
-    "intent_id": {
-      "title": "Intent Id",
-      "type": "string"
-    },
-    "intent_type": {
-      "title": "Intent Type",
-      "type": "string"
-    },
-    "initiator": {
-      "title": "Initiator",
-      "type": "string"
-    },
-    "beneficiary": {
-      "title": "Beneficiary",
-      "type": "string"
-    },
-    "resource_id": {
-      "title": "Resource Id",
-      "type": "string"
-    },
     "action": {
+      "maxLength": 256,
+      "minLength": 1,
       "title": "Action",
-      "type": "string"
-    },
-    "asset": {
-      "title": "Asset",
       "type": "string"
     },
     "amount": {
@@ -46,12 +19,22 @@
       ],
       "title": "Amount"
     },
-    "unit": {
-      "title": "Unit",
+    "asset": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Asset",
       "type": "string"
     },
-    "domain": {
-      "title": "Domain",
+    "beneficiary": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Beneficiary",
+      "type": "string"
+    },
+    "correlation_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Correlation Id",
       "type": "string"
     },
     "created_at": {
@@ -59,22 +42,62 @@
       "title": "Created At",
       "type": "string"
     },
-    "expires_at": {
-      "format": "date-time",
-      "title": "Expires At",
-      "type": "string"
-    },
-    "correlation_id": {
-      "title": "Correlation Id",
+    "domain": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Domain",
       "type": "string"
     },
     "evidence_refs": {
       "default": [],
       "items": {
+        "maxLength": 512,
+        "minLength": 1,
         "type": "string"
       },
+      "maxItems": 128,
       "title": "Evidence Refs",
       "type": "array"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "initiator": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Initiator",
+      "type": "string"
+    },
+    "intent_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "intent_type": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Intent Type",
+      "type": "string"
+    },
+    "resource_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Resource Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "unit": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Unit",
+      "type": "string"
     }
   },
   "required": [

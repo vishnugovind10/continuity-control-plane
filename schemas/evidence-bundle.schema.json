@@ -134,6 +134,8 @@
       "additionalProperties": false,
       "properties": {
         "action": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Action",
           "type": "string"
         },
@@ -150,14 +152,20 @@
           "title": "Amount"
         },
         "asset": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Asset",
           "type": "string"
         },
         "beneficiary": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Beneficiary",
           "type": "string"
         },
         "correlation_id": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Correlation Id",
           "type": "string"
         },
@@ -167,14 +175,19 @@
           "type": "string"
         },
         "domain": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Domain",
           "type": "string"
         },
         "evidence_refs": {
           "default": [],
           "items": {
+            "maxLength": 512,
+            "minLength": 1,
             "type": "string"
           },
+          "maxItems": 128,
           "title": "Evidence Refs",
           "type": "array"
         },
@@ -184,18 +197,26 @@
           "type": "string"
         },
         "initiator": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Initiator",
           "type": "string"
         },
         "intent_id": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Intent Id",
           "type": "string"
         },
         "intent_type": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Intent Type",
           "type": "string"
         },
         "resource_id": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Resource Id",
           "type": "string"
         },
@@ -205,6 +226,8 @@
           "type": "string"
         },
         "unit": {
+          "maxLength": 256,
+          "minLength": 1,
           "title": "Unit",
           "type": "string"
         }

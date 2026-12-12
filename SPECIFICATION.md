@@ -16,6 +16,8 @@ This version is a local, deterministic reference engine. It demonstrates the con
 
 All models reject unknown fields and carry `schema_version`. Amounts use decimal strings/decimal values, never binary floating point. Timestamps must carry timezone information at integration boundaries.
 
+Intent party, resource, action, asset, unit, domain, type and correlation fields must contain non-whitespace text and are capped at 256 characters. Evidence references must be unique, non-whitespace values of at most 512 characters, with no more than 128 references per intent. The JSON Schema publishes the structural length and count bounds; runtime validation also rejects whitespace-only values and duplicate references.
+
 ## Decisions and failure semantics
 
 `GO` means the modeled checks passed for the stated snapshot and validity window. `CONDITIONAL` is reserved for future approval-gated policies; this version does not create approval tokens. `NO_GO` means an explicit rule failed. `ABSTAIN` means required evidence is unavailable, stale or unresolved. No outcome is a guarantee of real-world execution.

@@ -613,6 +613,37 @@ def test_contracts_reject_naive_timestamps() -> None:
         raise AssertionError("naive timestamp was accepted")
 
 
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "intent_id",
+        "intent_type",
+        "initiator",
+        "beneficiary",
+        "resource_id",
+        "action",
+        "asset",
+        "unit",
+        "domain",
+        "correlation_id",
+    ],
+)
+def test_intent_rejects_empty_required_identifiers(field_name: str) -> None:
+    intent, _ = _base("intent-required-text")
+    payload = intent.model_dump()
+    payload[field_name] = "   "
+    with pytest.raises(ValueError, match=field_name):
+        Intent.model_validate(payload)
+
+
+def test_intent_evidence_references_must_be_nonempty_and_unique() -> None:
+    intent, _ = _base("intent-evidence-refs")
+    with pytest.raises(ValueError, match="evidence references"):
+        Intent.model_validate({**intent.model_dump(), "evidence_refs": ["review", "review"]})
+    with pytest.raises(ValueError, match="evidence references"):
+        Intent.model_validate({**intent.model_dump(), "evidence_refs": [" "]})
+
+
 def test_checked_in_json_schemas_match_domain_contracts() -> None:
     schemas = {
         "intent.schema.json": Intent,
