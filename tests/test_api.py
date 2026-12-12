@@ -76,6 +76,7 @@ def _app(
     allowed_tenants=None,
     operational_snapshot_provider=None,
     recovery_evidence_verifier=None,
+    institutional_ledger_entry_provider=None,
     execution_adapter=None,
 ):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
@@ -94,6 +95,7 @@ def _app(
         allowed_tenants=allowed_tenants,
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
+        institutional_ledger_entry_provider=institutional_ledger_entry_provider,
         execution_adapter=execution_adapter,
     )
     return app, key
@@ -1941,3 +1943,111 @@ def test_crypto_discovery_trust_keys_are_scoped_to_tenant(tmp_path) -> None:
     assert accepted.status_code == 200
     assert denied.status_code == 403
     assert denied.json()["detail"] == "CRYPTO_DISCOVERY_SOURCE_UNTRUSTED"
+
+
+def test_reconciliation_uses_configured_ledger_and_stored_execution(tmp_path) -> None:
+    token = "tenant-ledger-reconcile-token-with-more-than-32-characters"
+    credentials = {
+        "ledger-operator": ApiCredential(
+            token,
+            frozenset({"execute", "reconcile"}),
+            tenant_id="institution-ledger",
+        )
+    }
+    provider_calls = []
+    snapshot_calls = []
+    intent, mandate = _base("institutional-ledger-api")
+    signing_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    observation = Observation(
+        observation_id="ledger-reconciliation-observation",
+        source="independent-infrastructure-observer",
+        subject=intent.resource_id,
+        status="AVAILABLE",
+        observed_at=NOW,
+        provenance="institution-owned observation provider",
+    )
+
+    def snapshot_provider(identity, requested_intent):
+        snapshot_calls.append(
+            (identity.tenant_id, identity.principal_id, requested_intent.intent_id)
+        )
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=sign_mandate(mandate, signing_key),
+            trusted_public_key=signing_key.public_key().public_bytes_raw(),
+            available_balance=Decimal("1000"),
+            observations=(observation,),
+        )
+
+    def ledger_provider(identity, intent):
+        provider_calls.append((identity.tenant_id, identity.principal_id, intent.intent_id))
+        return InstitutionalLedgerEntry(
+            ledger_entry_id="institutional-ledger-001",
+            source="institution-ledger-adapter",
+            intent_id=intent.intent_id,
+            status="SETTLED",
+            beneficiary=intent.beneficiary,
+            asset=intent.asset,
+            amount=intent.amount,
+            observed_at=NOW,
+        )
+
+    app, signing_key = _app(
+        tmp_path,
+        credentials=credentials,
+        operational_snapshot_provider=snapshot_provider,
+        institutional_ledger_entry_provider=ledger_provider,
+    )
+    with TestClient(app) as client:
+        executed = client.post(
+            "/v1/intents/execute",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "idempotency_key": "institutional-ledger-api-key",
+            },
+            headers=_authorization(token),
+        )
+        assert executed.status_code == 200
+        receipt = executed.json()["receipt"]
+        caller_assertions = client.post(
+            "/v1/reconciliations",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "execution": receipt,
+                "ledger_entry": None,
+            },
+            headers=_authorization(token),
+        )
+        assert caller_assertions.status_code == 422
+        reconciled = client.post(
+            "/v1/reconciliations",
+            json={
+                "intent": intent.model_dump(mode="json"),
+                "execution": None,
+                "ledger_entry": None,
+            },
+            headers=_authorization(token),
+        )
+        modified_intent = intent.model_copy(update={"action": "substituted-action"})
+        mismatched_intent = client.post(
+            "/v1/reconciliations",
+            json={
+                "intent": modified_intent.model_dump(mode="json"),
+                "execution": None,
+                "ledger_entry": None,
+            },
+            headers=_authorization(token),
+        )
+
+    assert reconciled.status_code == 200
+    assert reconciled.json()["status"] == "MATCHED"
+    assert reconciled.json()["ledger_source"] == "institution-ledger-adapter"
+    assert mismatched_intent.status_code == 409
+    assert provider_calls == [
+        ("institution-ledger", "ledger-operator", intent.intent_id)
+    ]
+    assert snapshot_calls == [
+        ("institution-ledger", "ledger-operator", intent.intent_id),
+        ("institution-ledger", "ledger-operator", intent.intent_id),
+        ("institution-ledger", "ledger-operator", intent.intent_id),
+    ]

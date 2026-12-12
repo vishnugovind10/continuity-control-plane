@@ -149,6 +149,39 @@ and observation fields documented by `OperationalSnapshot`. The returned key
 must equal the configured pin. Timeouts and invalid responses fail closed at the
 gateway before dispatch.
 
+For authenticated reconciliation, inject a tenant-aware
+`HttpJsonInstitutionalLedgerReader.get_entry` as
+`institutional_ledger_entry_provider`. When this provider is configured, the
+reconciliation route rejects caller-supplied execution and ledger facts, loads
+the execution receipt from the authenticated tenant's durable execution store,
+checks the submitted intent against its recorded digest, and fetches the ledger
+entry and independent observations from configured institution-owned providers
+for the verified principal and tenant. The request must set both
+`execution` and `ledger_entry` to `null`; the route returns `503` if the source
+cannot be reached. Without a configured provider, the local reference route
+continues to accept caller-supplied facts and is not suitable for assurance of
+institutional outcomes.
+
+```python
+from continuity.adapters import HttpJsonInstitutionalLedgerReader
+
+ledger_reader = HttpJsonInstitutionalLedgerReader(
+    endpoint="https://ledger.internal/v1/continuity/entry",
+    bearer_token=load_secret("CONTINUITY_LEDGER_SERVICE_TOKEN"),
+)
+app = create_app(
+    credentials=credentials,
+    trusted_public_key=trusted_mandate_public_key,
+    institutional_ledger_entry_provider=ledger_reader.get_entry,
+)
+```
+
+The ledger response envelope echoes `tenant_id`, `principal_id`, `intent_id`
+and `intent_digest`, with an `entry` object or `null`. Its identity and intent
+bindings are checked before reconciliation. HTTPS, a fixed server-side
+endpoint, bounded response size and disabled redirects apply; the embedding
+institution must still authenticate and authorize the underlying ledger source.
+
 The standard recovery workflow separates request and review permissions.
 Execution requests accept only `EXECUTED` or `FAILED`; settlement requests
 propose `SETTLED`. Both require evidence references and the original idempotency

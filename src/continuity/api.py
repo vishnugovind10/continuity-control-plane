@@ -26,6 +26,7 @@ from pydantic import Field
 
 from continuity.engine import (
     assess_crypto_inventory,
+    intent_digest,
     reconcile_ledger,
     verify_crypto_discovery_signature,
     verify_evidence,
@@ -192,6 +193,9 @@ OperationalSnapshotProvider = Callable[[ApiIdentity, Intent], OperationalSnapsho
 RecoveryEvidenceVerifier = Callable[
     [ApiIdentity, RecoveryRequest], RecoveryEvidenceVerification
 ]
+InstitutionalLedgerEntryProvider = Callable[
+    [ApiIdentity, Intent], InstitutionalLedgerEntry | None
+]
 
 
 class JwtKeyUnavailable(RuntimeError):
@@ -334,6 +338,7 @@ class ApiService:
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None
     operational_snapshot_provider: OperationalSnapshotProvider | None = None
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None
+    institutional_ledger_entry_provider: InstitutionalLedgerEntryProvider | None = None
     recovery_evidence_max_age_seconds: int = 60
     recovery_evidence_future_skew_seconds: int = 30
     actor_id: str | None = None
@@ -502,6 +507,7 @@ def _create_service(
     allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+    institutional_ledger_entry_provider: InstitutionalLedgerEntryProvider | None = None,
     recovery_evidence_max_age_seconds: int = 60,
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
@@ -576,6 +582,10 @@ def _create_service(
         raise ValueError(
             "an operational_snapshot_provider is required when using a non-fixture adapter"
         )
+    if institutional_ledger_entry_provider is not None and operational_snapshot_provider is None:
+        raise ValueError(
+            "an operational_snapshot_provider is required for source-backed reconciliation"
+        )
     store = LifecycleStore(database_path)
     return ApiService(
         credentials=credentials,
@@ -591,6 +601,7 @@ def _create_service(
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
+        institutional_ledger_entry_provider=institutional_ledger_entry_provider,
         recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
         recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
     )
@@ -607,6 +618,7 @@ def create_app(
     allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
+    institutional_ledger_entry_provider: InstitutionalLedgerEntryProvider | None = None,
     recovery_evidence_max_age_seconds: int = 60,
     recovery_evidence_future_skew_seconds: int = 30,
     execution_adapter: ExecutionAdapter | None = None,
@@ -649,6 +661,7 @@ def create_app(
             allowed_tenants=allowed_tenants,
             operational_snapshot_provider=operational_snapshot_provider,
             recovery_evidence_verifier=recovery_evidence_verifier,
+            institutional_ledger_entry_provider=institutional_ledger_entry_provider,
             recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
             recovery_evidence_future_skew_seconds=recovery_evidence_future_skew_seconds,
             execution_adapter=execution_adapter,
@@ -1055,13 +1068,62 @@ def create_app(
         payload: ReconciliationRequest,
         service: ApiService = Depends(require_scope("reconcile")),
     ) -> Reconciliation:
-        observations = service.store.observations(
-            subjects=(payload.intent.resource_id, payload.intent.domain)
-        )
+        if service.institutional_ledger_entry_provider is not None:
+            if payload.execution is not None or payload.ledger_entry is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="execution and ledger facts must come from configured sources",
+                )
+            if service.identity is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="authenticated identity is unavailable for reconciliation",
+                )
+            stored_digest = service.store.execution_intent_digest(payload.intent.intent_id)
+            if stored_digest is not None and stored_digest != intent_digest(payload.intent):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="reconciliation intent differs from the recorded execution intent",
+                )
+            execution_record = service.store.execution_record(payload.intent.intent_id)
+            execution = execution_record.receipt if execution_record is not None else None
+            try:
+                ledger_entry = service.institutional_ledger_entry_provider(
+                    service.identity, payload.intent
+                )
+                operational_snapshot = service.snapshot(IntentRequest(intent=payload.intent))
+                if not isinstance(operational_snapshot, OperationalSnapshot):
+                    raise ValueError("operational snapshot provider returned an invalid result")
+            except Exception as error:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="institutional reconciliation source is unavailable",
+                ) from error
+            if ledger_entry is not None and not isinstance(
+                ledger_entry, InstitutionalLedgerEntry
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="institutional ledger source returned an invalid entry",
+                )
+            if ledger_entry is not None and ledger_entry.intent_id != payload.intent.intent_id:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="institutional ledger source returned an entry for another intent",
+                )
+        else:
+            execution = payload.execution
+            ledger_entry = payload.ledger_entry
+        if service.institutional_ledger_entry_provider is not None:
+            observations = operational_snapshot.observations
+        else:
+            observations = service.store.observations(
+                subjects=(payload.intent.resource_id, payload.intent.domain)
+            )
         return reconcile_ledger(
             payload.intent,
-            payload.execution,
-            payload.ledger_entry,
+            execution,
+            ledger_entry,
             observations=observations,
             now=service.clock(),
             rules=payload.rules,

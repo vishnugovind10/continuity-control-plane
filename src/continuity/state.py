@@ -1785,6 +1785,15 @@ class LifecycleStore:
         return ExecutionRecord.model_validate_json(row["record_json"]) if row else None
 
     @_serialized
+    def execution_intent_digest(self, intent_id: str) -> str | None:
+        """Return the canonical intent digest bound to the durable execution claim."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT intent_sha256 FROM execution_claims WHERE intent_id=?", (intent_id,)
+            ).fetchone()
+        return row["intent_sha256"] if row else None
+
+    @_serialized
     def append(self, event: StateEvent) -> int:
         """Append the next valid event, or return its sequence on exact replay."""
         with closing(self._connect()) as connection:

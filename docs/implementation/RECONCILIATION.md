@@ -13,6 +13,18 @@ passes it with an execution receipt and source-labeled observations to the
 deterministic reconciliation engine. The repository includes only fixture
 readers in tests; no live ledger connector is configured.
 
+`continuity.adapters.HttpJsonInstitutionalLedgerReader` provides an authenticated
+HTTPS JSON transport for an institution-owned ledger service. Its response must
+echo the request tenant, principal, intent ID and canonical intent digest; the
+reader validates the optional ledger entry's intent binding and bounds the
+response body. The authenticated API can inject this reader as
+`institutional_ledger_entry_provider`. In that mode, reconciliation uses the
+receipt already recorded in that tenant's execution store and rejects caller
+supplied execution or ledger facts. It also requires the configured operational
+snapshot provider and evaluates only observations from that trusted snapshot,
+ignoring locally submitted observation records. The adapter does not prove the
+underlying ledger service's data lineage, consistency or truthfulness.
+
 Each `Reconciliation` records a `ReconciliationRules` snapshot and evaluation
 time. Rules control accepted ledger statuses, amount tolerance, maximum ledger
 and infrastructure observation ages, allowed future clock skew, minimum

@@ -193,6 +193,12 @@ principal, tenant and intent digest echoed by the service and pins the mandate
 verification key from host configuration. See the [API integration guide](docs/implementation/API.md)
 for the endpoint contract and setup example.
 
+Authenticated hosts can also inject `HttpJsonInstitutionalLedgerReader` into
+the reconciliation route. In that mode, execution receipts come from the
+tenant's stored execution record and ledger entries come from the configured
+institutional source; observations come from the configured operational
+snapshot provider. Caller-supplied reconciliation facts are rejected.
+
 This repository does not provide production identity lifecycle management, live adapters, distributed reservation service, tamper-proof event store, human-approval workflow, or institution-specific policy pack. The API supports local static bearer tokens or configured JWT access-token verification, credential-bound SQLite tenant files, and injectable operational-snapshot and execution-adapter interfaces. The default reference mode accepts caller-supplied economic snapshots and uses a fixture adapter; embedding services can replace these with server-side authority, economic state, and provider execution. Tenant files are an application partition, not a hardened boundary; do not expose the API as a production financial service.
 
 When observations are supplied to the gateway, their timestamps are checked against a one-minute default age threshold and a 30-second future-clock tolerance. Operators can require multiple distinct source identifiers; conflicting fresh statuses for the same subject produce `ABSTAIN`. Without supplied observations, the compatibility boolean remains caller-provided and defaults to stale. Source identity and truth still require verification by the production integration.

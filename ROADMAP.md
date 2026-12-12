@@ -30,6 +30,8 @@ Implemented: OIDC tenant claims must belong to an explicit provisioned-tenant re
 
 Implemented: cryptographic discovery trust keys are scoped to a provisioned tenant. Global source-key maps are accepted only for single-tenant deployments; a key configured for one tenant cannot authorize another tenant's discovery report ingestion.
 
+Implemented: authenticated API reconciliation can use `HttpJsonInstitutionalLedgerReader`, the tenant's stored execution receipt, and observations from the institution-owned operational snapshot provider. The route rejects caller-submitted execution/ledger facts in this mode, binds the submitted intent to the stored execution digest, and binds ledger responses to tenant, principal and intent. This generic transport still requires institution-operated source services and deployment controls.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.
