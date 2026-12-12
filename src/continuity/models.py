@@ -214,6 +214,19 @@ class CryptoInventoryWriteRequest(StrictModel):
     approval_request_id: str | None = None
 
 
+class CryptoDiscoveryReport(StrictModel):
+    report_id: str = Field(min_length=1, max_length=200)
+    source_id: str = Field(min_length=1, max_length=200)
+    generated_at: datetime
+    expected_revision: int | None = Field(default=None, ge=1)
+    record: CryptoInventoryRecord
+
+
+class CryptoDiscoverySubmission(StrictModel):
+    report: CryptoDiscoveryReport
+    signature: str = Field(pattern=r"^[0-9a-fA-F]{128}$")
+
+
 class CryptoMigrationRequestStatus(StrEnum):
     PENDING = "PENDING"
     APPROVED = "APPROVED"

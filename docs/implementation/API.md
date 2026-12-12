@@ -5,8 +5,9 @@ trusted development machine after configuring bearer credentials and the
 trusted mandate signer key:
 
 ```powershell
-$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["crypto:read","crypto:approve"]}}'
+$env:CONTINUITY_API_TOKENS = '{"local-operator":{"token":"REPLACE_WITH_A_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["evaluate","execute","observe","inspect","reconcile","evidence:read","evidence:verify","crypto:assess","crypto:read","crypto:write","crypto:discover"]},"local-approver":{"token":"USE_A_DIFFERENT_RANDOM_TOKEN_OF_AT_LEAST_32_CHARACTERS","scopes":["crypto:read","crypto:approve"]}}'
 $env:CONTINUITY_TRUSTED_MANDATE_PUBLIC_KEY = "REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"
+$env:CONTINUITY_CRYPTO_DISCOVERY_KEYS = '{"scanner-prod":"REPLACE_WITH_32_BYTE_ED25519_PUBLIC_KEY_HEX"}'
 $env:CONTINUITY_API_DATABASE = "continuity-api.sqlite3"
 uvicorn continuity.api:app --host 127.0.0.1 --port 8000
 ```
@@ -30,11 +31,12 @@ receive explicit scopes, checked on every route:
 | `evidence:read` | `GET /v1/scenarios`, `GET /v1/evidence/{bundle_id}` |
 | `evidence:verify` | `POST /v1/evidence/verify` |
 | `crypto:assess` | `POST /v1/crypto/inventory/assess` |
-| `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history`, `GET /v1/crypto/inventory/{asset_id}/ownership-requests` |
+| `crypto:read` | `GET /v1/crypto/inventory`, `GET /v1/crypto/inventory/{asset_id}/history`, `GET /v1/crypto/inventory/{asset_id}/ownership-requests`, `GET /v1/crypto/inventory/{asset_id}/discovery-attestations` |
 | `crypto:write` | `PUT /v1/crypto/inventory/{asset_id}`, `POST /v1/crypto/inventory/{asset_id}/migration-requests` |
 | `crypto:approve` | `POST /v1/crypto/migration-requests/{request_id}/review` |
 | `crypto:ownership` | `POST /v1/crypto/inventory/{asset_id}/ownership-requests` |
 | `crypto:accept` | `POST /v1/crypto/ownership-requests/{request_id}/respond` |
+| `crypto:discover` | `POST /v1/crypto/discovery-reports/ingest` |
 
 Missing or invalid credentials return `401`; a credential without the route's
 scope returns `403`; an idempotency or observation ID conflict returns `409`.
@@ -61,6 +63,20 @@ references. It does not discover deployed cryptography, validate algorithm
 strength, find actual deployed dependencies, or prove that a migration is active.
 It flags cycles in the supplied dependency graph. SQLite history is not tamper-proof
 against an administrator with direct database access.
+
+Discovery ingestion accepts one signed `CryptoDiscoveryReport` at a time. The
+report signature is Ed25519 over the UTF-8 canonical JSON representation of
+the report object, using sorted keys, compact separators, and no ASCII escaping.
+Configure trusted source public keys by source ID in
+`CONTINUITY_CRYPTO_DISCOVERY_KEYS`, a JSON object mapping IDs to 32-byte public
+key hex strings. Reports older than 24 hours or more than 30 seconds in the
+future are rejected. A successful report writes a versioned inventory snapshot
+and stores its signed envelope for retrieval at
+`GET /v1/crypto/inventory/{asset_id}/discovery-attestations`. The source signature
+proves the configured key signed the report bytes; it does not prove the scanner
+was uncompromised or that its observations reflect deployment truth. The API
+credential still controls who may submit reports, and writes are attributed to
+that credential ID. No scanner or provider connector is included.
 
 Inventory records must start at `DISCOVERED` and follow the documented migration
 state transitions. Changes to `MIGRATED`, `ACCEPTED_RISK` or `RETIRED` require a
@@ -92,3 +108,17 @@ approved operational controls. No CORS origins are enabled by this app.
 ## Accountable inventory ownership
 
 `owner` is the organization or team label; `owner_principal_id` is the configured credential ID accountable for the record. The current owner credential proposes a new owner label and target credential. Only that target can accept or decline. The request stores rationale and evidence references, binds to the current inventory revision, and becomes stale after any intervening update. Acceptance atomically changes the owner fields and creates a new revision. An unassigned record can be self-claimed by its existing owner label when the writer sets its own credential ID. These IDs identify configured tokens, not verified people; institutional identity and separation of duties require an identity provider.
+
+
+A source signer can produce the signature using the same canonical encoding as the API:
+
+```python
+import json
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+report_bytes = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+signature_hex = Ed25519PrivateKey.from_private_bytes(source_private_key_bytes).sign(report_bytes).hex()
+```
+
+Keep `source_private_key_bytes` in the scanner's managed secret store. The API accepts the public key only.
+After retrieval, an operator can independently check a saved report with `continuity verify-crypto-discovery report.json --public-key-hex TRUSTED_PUBLIC_KEY_HEX`. This offline command validates the signature and report schema; it does not evaluate report age or source truth.

@@ -13,11 +13,13 @@ from pathlib import Path
 from threading import RLock
 from typing import Protocol
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from continuity.lifecycle import validate_transition as validate_transition
 from continuity.models import (
+    CryptoDiscoveryReport,
     CryptoInventoryAssessment,
     CryptoInventoryAssessmentRequest,
     CryptoInventoryFinding,
@@ -42,6 +44,19 @@ def canonical_json(value: object) -> bytes:
     if hasattr(value, "model_dump"):
         value = value.model_dump(mode="json")
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def verify_crypto_discovery_signature(
+    report: CryptoDiscoveryReport, signature_hex: str, trusted_public_key: bytes
+) -> tuple[bool, str]:
+    """Verify a source's signed report bytes without asserting the report's truth."""
+    try:
+        Ed25519PublicKey.from_public_bytes(trusted_public_key).verify(
+            bytes.fromhex(signature_hex), canonical_json(report)
+        )
+    except (InvalidSignature, ValueError):
+        return False, "CRYPTO_DISCOVERY_SIGNATURE_INVALID"
+    return True, "CRYPTO_DISCOVERY_SIGNATURE_VALID"
 
 
 def intent_digest(intent: Intent) -> str:

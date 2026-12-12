@@ -3,8 +3,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
 from continuity.api import ApiCredential, _create_service, create_app
-from continuity.engine import sign_mandate
-from continuity.models import InstitutionalLedgerEntry, Observation
+from continuity.engine import canonical_json, sign_mandate
+from continuity.models import (
+    CryptoDiscoveryReport,
+    CryptoInventoryRecord,
+    InstitutionalLedgerEntry,
+    Observation,
+)
 from continuity.scenarios import NOW, _base
 
 FULL_SCOPES = frozenset(
@@ -20,12 +25,13 @@ FULL_SCOPES = frozenset(
         "crypto:read",
         "crypto:write",
         "crypto:approve",
+        "crypto:discover",
     }
 )
 FULL_TOKEN = "local-reference-token-with-more-than-32-characters"
 
 
-def _app(tmp_path, *, credentials=None):
+def _app(tmp_path, *, credentials=None, trusted_discovery_keys=None):
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
     configured = credentials or {"local-operator": ApiCredential(FULL_TOKEN, FULL_SCOPES)}
     app = create_app(
@@ -33,6 +39,7 @@ def _app(tmp_path, *, credentials=None):
         trusted_public_key=key.public_key().public_bytes_raw(),
         database_path=tmp_path / "api.sqlite3",
         clock=lambda: NOW,
+        trusted_discovery_keys=trusted_discovery_keys,
     )
     return app, key
 
@@ -766,3 +773,94 @@ def test_crypto_ownership_handoff_requires_current_owner_and_target_acceptance(t
             "PENDING",
             "STALE",
         ]
+
+
+def test_crypto_discovery_ingest_requires_fresh_trusted_signed_report(tmp_path) -> None:
+    token = "discovery-ingest-token-with-more-than-32-characters"
+    source_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("2a" * 32))
+    credentials = {
+        "inventory-writer": ApiCredential(token, frozenset({"crypto:discover", "crypto:read"}))
+    }
+    source_id = "inventory-scanner-prod"
+    app, _ = _app(
+        tmp_path,
+        credentials=credentials,
+        trusted_discovery_keys={source_id: source_key.public_key().public_bytes_raw()},
+    )
+    record = CryptoInventoryRecord.model_validate(
+        {
+            "asset_id": "tls-edge-1",
+            "component": "edge tls endpoint",
+            "owner": "platform-security",
+            "owner_principal_id": "inventory-writer",
+            "environment": "production",
+            "purpose": "terminate inbound tls",
+            "algorithm_identifier": "example-key-exchange",
+            "primitive": "key-establishment",
+            "provider": "scanner-fixture",
+            "dependencies": [],
+            "discovered_at": NOW.isoformat(),
+            "last_verified_at": NOW.isoformat(),
+            "evidence_refs": ["scan-run-42"],
+        }
+    )
+    report = CryptoDiscoveryReport(
+        report_id="scan-run-42-record-1",
+        source_id=source_id,
+        generated_at=NOW,
+        record=record,
+    )
+    signed = {
+        "report": report.model_dump(mode="json"),
+        "signature": source_key.sign(canonical_json(report)).hex(),
+    }
+    with TestClient(app) as client:
+        invalid = {**signed, "report": {**signed["report"], "source_id": "forged-source"}}
+        response = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=invalid, headers=_authorization(token)
+        )
+        assert response.status_code == 403
+        forged = {**signed, "signature": "00" * 64}
+        response = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=forged, headers=_authorization(token)
+        )
+        assert response.status_code == 422
+        expired_report = report.model_copy(update={"generated_at": NOW.replace(year=2025)})
+        expired = {
+            "report": expired_report.model_dump(mode="json"),
+            "signature": source_key.sign(canonical_json(expired_report)).hex(),
+        }
+        response = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=expired, headers=_authorization(token)
+        )
+        assert response.status_code == 409
+        imported = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=signed, headers=_authorization(token)
+        )
+        assert imported.status_code == 200
+        assert imported.json()["signature_verified"] is True
+        assert imported.json()["snapshot"]["revision"] == 1
+        conflicting_report = report.model_copy(
+            update={"record": record.model_copy(update={"purpose": "changed purpose"})}
+        )
+        conflict = {
+            "report": conflicting_report.model_dump(mode="json"),
+            "signature": source_key.sign(canonical_json(conflicting_report)).hex(),
+        }
+        conflict_response = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=conflict, headers=_authorization(token)
+        )
+        assert conflict_response.status_code == 409
+        assert conflict_response.json()["detail"] == "CRYPTO_DISCOVERY_REPORT_ID_CONFLICT"
+        replay = client.post(
+            "/v1/crypto/discovery-reports/ingest", json=signed, headers=_authorization(token)
+        )
+        assert replay.status_code == 200
+        assert replay.json()["snapshot"]["revision"] == 1
+        attestations = client.get(
+            "/v1/crypto/inventory/tls-edge-1/discovery-attestations",
+            headers=_authorization(token),
+        )
+        assert attestations.status_code == 200
+        assert len(attestations.json()["attestations"]) == 1
+        assert attestations.json()["attestations"][0]["source_id"] == source_id

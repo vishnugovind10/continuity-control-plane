@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from typer.testing import CliRunner
 
 from continuity.engine import (
     FixtureAdapter,
@@ -22,12 +23,15 @@ from continuity.engine import (
     retry_allowed,
     sign_mandate,
     validate_transition,
+    verify_crypto_discovery_signature,
     verify_evidence,
     verify_mandate_payload,
     verify_mandate_signature,
 )
 from continuity.gateway import ExecutionGateway, OperationalSnapshot
 from continuity.models import (
+    CryptoDiscoveryReport,
+    CryptoDiscoverySubmission,
     CryptoInventoryAssessment,
     CryptoInventoryAssessmentRequest,
     CryptoInventoryRecord,
@@ -628,6 +632,8 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         "crypto-inventory-write.schema.json": CryptoInventoryWriteRequest,
         "crypto-inventory-assessment-request.schema.json": CryptoInventoryAssessmentRequest,
         "crypto-inventory-assessment.schema.json": CryptoInventoryAssessment,
+        "crypto-discovery-report.schema.json": CryptoDiscoveryReport,
+        "crypto-discovery-submission.schema.json": CryptoDiscoverySubmission,
         "crypto-migration-request-record.schema.json": CryptoMigrationRequestRecord,
         "crypto-migration-request-submission.schema.json": CryptoMigrationRequestSubmission,
         "crypto-migration-review-request.schema.json": CryptoMigrationReviewRequest,
@@ -640,6 +646,47 @@ def test_checked_in_json_schemas_match_domain_contracts() -> None:
         assert (
             json.loads((root / filename).read_text(encoding="utf-8")) == model.model_json_schema()
         )
+
+
+def test_crypto_discovery_report_signature_and_cli_verification(tmp_path) -> None:
+    from continuity.cli import app
+
+    private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("31" * 32))
+    record = CryptoInventoryRecord(
+        asset_id="service-a",
+        component="signing service",
+        owner="security",
+        environment="production",
+        purpose="sign operations",
+        algorithm_identifier="example-signature",
+        primitive="digital-signature",
+        provider="scanner",
+        discovered_at=NOW,
+        last_verified_at=NOW,
+    )
+    report = CryptoDiscoveryReport(
+        report_id="report-a",
+        source_id="scanner-a",
+        generated_at=NOW,
+        record=record,
+    )
+    signature = private_key.sign(canonical_json(report)).hex()
+    public_key = private_key.public_key().public_bytes_raw()
+    valid, reason = verify_crypto_discovery_signature(report, signature, public_key)
+    assert valid is True
+    assert reason == "CRYPTO_DISCOVERY_SIGNATURE_VALID"
+
+    report_file = tmp_path / "signed-report.json"
+    report_file.write_text(
+        CryptoDiscoverySubmission(report=report, signature=signature).model_dump_json(),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        app,
+        ["verify-crypto-discovery", str(report_file), "--public-key-hex", public_key.hex()],
+    )
+    assert result.exit_code == 0
+    assert '"valid": true' in result.stdout
 
 
 def test_all_customer_profiles_validate() -> None:

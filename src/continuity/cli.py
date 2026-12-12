@@ -7,8 +7,13 @@ from pathlib import Path
 
 import typer
 
-from continuity.engine import assess_crypto_inventory, verify_evidence
+from continuity.engine import (
+    assess_crypto_inventory,
+    verify_crypto_discovery_signature,
+    verify_evidence,
+)
 from continuity.models import (
+    CryptoDiscoverySubmission,
     CryptoInventoryAssessmentRequest,
     CustomerProfile,
     EvidenceBundle,
@@ -92,6 +97,38 @@ def assess_crypto(path: Path) -> None:
         raise typer.Exit(2) from error
     typer.echo(json.dumps(assessment.model_dump(mode="json"), indent=2, sort_keys=True))
     if assessment.status != "COMPLETE":
+        raise typer.Exit(1)
+
+
+@app.command("verify-crypto-discovery")
+def verify_crypto_discovery(
+    path: Path,
+    public_key_hex: str = typer.Option(..., "--public-key-hex"),
+) -> None:
+    """Independently verify the signature on a source-signed inventory report."""
+    try:
+        submission = CryptoDiscoverySubmission.model_validate_json(path.read_text(encoding="utf-8"))
+        public_key = bytes.fromhex(public_key_hex)
+        if len(public_key) != 32:
+            raise ValueError("Ed25519 public key must be 32 bytes")
+        valid, reason = verify_crypto_discovery_signature(
+            submission.report, submission.signature, public_key
+        )
+    except Exception as error:
+        typer.echo(json.dumps({"valid": False, "reason": "INVALID_INPUT", "detail": str(error)}))
+        raise typer.Exit(1) from error
+    typer.echo(
+        json.dumps(
+            {
+                "valid": valid,
+                "reason": reason,
+                "report_id": submission.report.report_id,
+                "source_id": submission.report.source_id,
+                "asset_id": submission.report.record.asset_id,
+            }
+        )
+    )
+    if not valid:
         raise typer.Exit(1)
 
 

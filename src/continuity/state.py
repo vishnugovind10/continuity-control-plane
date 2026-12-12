@@ -129,6 +129,12 @@ class LifecycleStore:
                 "UNIQUE(asset_id, revision))"
             )
             connection.execute(
+                "CREATE TABLE IF NOT EXISTS crypto_discovery_attestations ("
+                "report_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, source_id TEXT NOT NULL, "
+                "revision INTEGER NOT NULL, report_json TEXT NOT NULL, signature TEXT NOT NULL, "
+                "recorded_at TEXT NOT NULL)"
+            )
+            connection.execute(
                 "CREATE TABLE IF NOT EXISTS crypto_migration_requests ("
                 "request_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, status TEXT NOT NULL, "
                 "record_json TEXT NOT NULL)"
@@ -809,6 +815,130 @@ class LifecycleStore:
         return tuple(
             CryptoInventorySnapshot.model_validate_json(row["snapshot_json"]) for row in rows
         )
+
+    @_serialized
+    def record_crypto_discovery_attestation(
+        self,
+        *,
+        report_id: str,
+        asset_id: str,
+        source_id: str,
+        revision: int,
+        report_json: str,
+        signature: str,
+        recorded_at: datetime,
+    ) -> bool:
+        """Persist the verified source envelope after its inventory revision is written."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT asset_id,source_id,revision,report_json,signature "
+                "FROM crypto_discovery_attestations WHERE report_id=?",
+                (report_id,),
+            ).fetchone()
+            expected = (asset_id, source_id, revision, report_json, signature)
+            if existing:
+                actual = (
+                    existing["asset_id"],
+                    existing["source_id"],
+                    int(existing["revision"]),
+                    existing["report_json"],
+                    existing["signature"],
+                )
+                connection.execute("COMMIT")
+                if actual != expected:
+                    raise LifecycleConflict("CRYPTO_DISCOVERY_REPORT_ID_CONFLICT")
+                return False
+            current = connection.execute(
+                "SELECT revision FROM crypto_inventory_current WHERE asset_id=?", (asset_id,)
+            ).fetchone()
+            if current is None or int(current["revision"]) != revision:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("CRYPTO_DISCOVERY_REVISION_NOT_CURRENT")
+            connection.execute(
+                "INSERT INTO crypto_discovery_attestations"
+                "(report_id,asset_id,source_id,revision,report_json,signature,recorded_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    report_id,
+                    asset_id,
+                    source_id,
+                    revision,
+                    report_json,
+                    signature,
+                    recorded_at.isoformat(),
+                ),
+            )
+            connection.execute("COMMIT")
+            return True
+
+    @_serialized
+    def write_crypto_inventory_from_discovery(
+        self,
+        record: CryptoInventoryRecord,
+        *,
+        expected_revision: int | None,
+        recorded_at: datetime,
+        recorded_by: str,
+        report_id: str,
+        source_id: str,
+        report_json: str,
+        signature: str,
+    ) -> tuple[CryptoInventorySnapshot, bool]:
+        """Serialize the inventory write and source envelope within this process."""
+        with closing(self._connect()) as connection:
+            existing = connection.execute(
+                "SELECT asset_id,source_id,revision,report_json,signature "
+                "FROM crypto_discovery_attestations WHERE report_id=?",
+                (report_id,),
+            ).fetchone()
+            if existing:
+                expected = (record.asset_id, source_id, report_json, signature)
+                actual = (
+                    existing["asset_id"],
+                    existing["source_id"],
+                    existing["report_json"],
+                    existing["signature"],
+                )
+                current_rows = connection.execute(
+                    "SELECT snapshot_json FROM crypto_inventory_current WHERE asset_id=?",
+                    (record.asset_id,),
+                ).fetchone()
+                if actual != expected or current_rows is None:
+                    raise LifecycleConflict("CRYPTO_DISCOVERY_REPORT_ID_CONFLICT")
+                snapshot = CryptoInventorySnapshot.model_validate_json(
+                    current_rows["snapshot_json"]
+                )
+                if snapshot.record.model_dump_json() != record.model_dump_json():
+                    raise LifecycleConflict("CRYPTO_DISCOVERY_REPORT_ALREADY_SUPERSEDED")
+                return snapshot, False
+        snapshot, accepted = self.write_crypto_inventory(
+            record,
+            expected_revision=expected_revision,
+            recorded_at=recorded_at,
+            recorded_by=recorded_by,
+        )
+        self.record_crypto_discovery_attestation(
+            report_id=report_id,
+            asset_id=record.asset_id,
+            source_id=source_id,
+            revision=snapshot.revision,
+            report_json=report_json,
+            signature=signature,
+            recorded_at=recorded_at,
+        )
+        return snapshot, accepted
+
+    @_serialized
+    def crypto_discovery_attestations(self, asset_id: str) -> tuple[dict[str, object], ...]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT report_id,source_id,revision,report_json,signature,recorded_at "
+                "FROM crypto_discovery_attestations WHERE asset_id=? "
+                "ORDER BY recorded_at,report_id",
+                (asset_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def _append_in_transaction(self, connection: sqlite3.Connection, event: StateEvent) -> int:
         if not event.event_id.strip() or not event.intent_id.strip() or not event.source.strip():

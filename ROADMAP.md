@@ -14,7 +14,9 @@ Implemented: authenticated FastAPI reference boundary with per-token scopes, fai
 
 Implemented: operator-supplied cryptographic inventory and migration records with freshness, dependency-reference and cycle, evidence, and overdue-target checks; the API persists versioned snapshots with revision conflicts and application-level history attributed to local token IDs. Consequential state transitions use revision-bound, second-credential approval and stale approvals are invalidated when inventory changes. This does not scan systems or validate algorithm strength. See `examples/crypto-inventory.json` and `continuity assess-crypto-inventory`.
 
-Implemented: revision-bound inventory ownership handoffs. The recorded current owner proposes a transfer; the proposed owner credential must accept or decline. Changes to inventory stale pending handoffs. This is attributed to configured token IDs, not verified identities. Next: externally verified discovery adapters.
+Implemented: revision-bound inventory ownership handoffs. The recorded current owner proposes a transfer; the proposed owner credential must accept or decline. Changes to inventory stale pending handoffs. This is attributed to configured token IDs, not verified identities.
+
+Implemented: signed cryptographic inventory discovery report ingestion. Ed25519 signatures are checked against explicitly configured source keys; stale, untrusted, or modified reports are rejected, and accepted signed envelopes are retained with their inventory revision. An offline CLI independently checks a retrieved report's schema and signature. No discovery scanner or provider connector is included, and source signatures do not prove source truth. See `docs/implementation/API.md`. Next: institution-grade identity, deployment integration and externally operated scanner adapters.
 
 ## Out of scope for the first release
 

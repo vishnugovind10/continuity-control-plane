@@ -16,9 +16,15 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
 
-from continuity.engine import assess_crypto_inventory, reconcile_ledger, verify_evidence
+from continuity.engine import (
+    assess_crypto_inventory,
+    reconcile_ledger,
+    verify_crypto_discovery_signature,
+    verify_evidence,
+)
 from continuity.gateway import ExecutionGateway, FixtureAdapter, OperationalSnapshot
 from continuity.models import (
+    CryptoDiscoverySubmission,
     CryptoInventoryAssessmentRequest,
     CryptoInventoryWriteRequest,
     CryptoMigrationRequestRecord,
@@ -57,6 +63,7 @@ API_SCOPES = frozenset(
         "crypto:approve",
         "crypto:ownership",
         "crypto:accept",
+        "crypto:discover",
     }
 )
 
@@ -109,6 +116,7 @@ class ApiService:
     store: LifecycleStore
     adapter: FixtureAdapter
     clock: Callable[[], datetime]
+    trusted_discovery_keys: Mapping[str, bytes]
 
     def snapshot(self, request: IntentRequest) -> OperationalSnapshot:
         observations = self.store.observations(
@@ -152,11 +160,15 @@ def _service_from_environment() -> ApiService:
         )
     try:
         configured = json.loads(raw_credentials)
+        raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
         credentials = {
             token_id: ApiCredential(token=entry["token"], scopes=frozenset(entry["scopes"]))
             for token_id, entry in configured.items()
         }
         public_key = bytes.fromhex(raw_public_key)
+        discovery_keys = {
+            source_id: bytes.fromhex(key_hex) for source_id, key_hex in raw_discovery_keys.items()
+        }
     except (AttributeError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error
     try:
@@ -165,6 +177,7 @@ def _service_from_environment() -> ApiService:
             public_key,
             os.environ.get("CONTINUITY_API_DATABASE", "continuity-api.sqlite3"),
             clock=lambda: datetime.now(UTC),
+            trusted_discovery_keys=discovery_keys,
         )
     except ValueError as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error
@@ -176,6 +189,7 @@ def _create_service(
     database_path: str | Path,
     *,
     clock: Callable[[], datetime],
+    trusted_discovery_keys: Mapping[str, bytes] | None = None,
 ) -> ApiService:
     if not credentials or len(trusted_public_key) != 32:
         raise ValueError("at least one API credential and a 32-byte trusted key are required")
@@ -193,12 +207,16 @@ def _create_service(
             raise ValueError(f"unknown API scopes: {', '.join(sorted(unknown))}")
     if str(database_path) != ":memory:":
         Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+    discovery_keys = dict(trusted_discovery_keys or {})
+    if any(not source_id.strip() or len(key) != 32 for source_id, key in discovery_keys.items()):
+        raise ValueError("discovery source IDs and 32-byte Ed25519 public keys are required")
     return ApiService(
         credentials=credentials,
         trusted_public_key=trusted_public_key,
         store=LifecycleStore(database_path),
         adapter=FixtureAdapter(),
         clock=clock,
+        trusted_discovery_keys=discovery_keys,
     )
 
 
@@ -208,6 +226,7 @@ def create_app(
     trusted_public_key: bytes | None = None,
     database_path: str | Path = "continuity-api.sqlite3",
     clock: Callable[[], datetime] | None = None,
+    trusted_discovery_keys: Mapping[str, bytes] | None = None,
 ) -> FastAPI:
     """Create an API app; omit credentials to load deployment configuration on first request."""
     if (credentials is None) != (trusted_public_key is None):
@@ -232,6 +251,7 @@ def create_app(
             trusted_public_key,
             database_path,
             clock=clock or (lambda: datetime.now(UTC)),
+            trusted_discovery_keys=trusted_discovery_keys,
         )
         if credentials is not None and trusted_public_key is not None
         else None
@@ -443,7 +463,7 @@ def create_app(
     ) -> dict[str, object]:
         if asset_id != payload.record.asset_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="path asset_id must match record asset_id",
             )
         try:
@@ -457,6 +477,60 @@ def create_app(
         except LifecycleConflict as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
         return {"snapshot": snapshot.model_dump(mode="json"), "accepted": accepted}
+
+    @api.post("/v1/crypto/discovery-reports/ingest")
+    def ingest_crypto_discovery_report(
+        payload: CryptoDiscoverySubmission,
+        principal: ApiPrincipal = Depends(require_principal("crypto:discover")),
+    ) -> dict[str, object]:
+        report = payload.report
+        trusted_key = principal.service.trusted_discovery_keys.get(report.source_id)
+        if trusted_key is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="CRYPTO_DISCOVERY_SOURCE_UNTRUSTED"
+            )
+        now = principal.service.clock()
+        age = now - report.generated_at
+        if age.total_seconds() < -30 or age.total_seconds() > 24 * 60 * 60:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="CRYPTO_DISCOVERY_REPORT_STALE"
+            )
+        signature_valid, _ = verify_crypto_discovery_signature(
+            report, payload.signature, trusted_key
+        )
+        if not signature_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="CRYPTO_DISCOVERY_SIGNATURE_INVALID",
+            )
+        try:
+            snapshot, accepted = principal.service.store.write_crypto_inventory_from_discovery(
+                report.record,
+                expected_revision=report.expected_revision,
+                recorded_at=now,
+                recorded_by=principal.credential_id,
+                report_id=report.report_id,
+                source_id=report.source_id,
+                report_json=report.model_dump_json(),
+                signature=payload.signature.lower(),
+            )
+        except LifecycleConflict as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {
+            "snapshot": snapshot.model_dump(mode="json"),
+            "accepted": accepted,
+            "source_id": report.source_id,
+            "report_id": report.report_id,
+            "signature_verified": True,
+        }
+
+    @api.get("/v1/crypto/inventory/{asset_id}/discovery-attestations")
+    def list_crypto_discovery_attestations(
+        asset_id: str,
+        principal: ApiPrincipal = Depends(require_principal("crypto:read")),
+    ) -> dict[str, object]:
+        attestations = principal.service.store.crypto_discovery_attestations(asset_id)
+        return {"attestations": attestations}
 
     @api.post("/v1/crypto/inventory/{asset_id}/migration-requests")
     def request_crypto_migration(
