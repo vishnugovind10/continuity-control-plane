@@ -122,4 +122,22 @@ describe("workspace keyboard interaction", () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("describes the maker-checker API boundary in the hosted workspace", async () => {
+    await act(async () => {
+      root.render(<App />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const policies = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Policies",
+    );
+    await act(() => policies?.click());
+
+    expect(container.textContent).toContain("Maker-checker recovery");
+    expect(container.textContent).toContain("API REFERENCE ONLY");
+    expect(container.textContent).toContain(
+      "is not connected to this static workspace",
+    );
+  });
 });

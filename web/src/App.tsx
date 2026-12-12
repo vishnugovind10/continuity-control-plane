@@ -369,7 +369,9 @@ function App() {
                 <p>
                   Deterministic checks implemented in the local Python engine. A
                   production deployment must replace caller asserted freshness
-                  with source verified observations.
+                  with source verified observations. The authenticated recovery
+                  API is available as a reference integration, but is not
+                  connected to this static workspace.
                 </p>
               </div>
               {[
@@ -401,14 +403,21 @@ function App() {
                   "Idempotent reservation",
                   "Atomic local SQLite balance reservation; it does not coordinate across institutions.",
                 ],
-              ].map(([title, body], i) => (
+                [
+                  "Maker-checker recovery",
+                  "A different authenticated principal must review unknown execution resolution or settlement. The event records both actors, reason, and evidence references; break-glass routes require separate scopes.",
+                  "API REFERENCE ONLY",
+                ],
+              ].map(([title, body, state], i) => (
                 <div className="policy-row" key={title}>
                   <span className="policy-number">0{i + 1}</span>
                   <div>
                     <h3>{title}</h3>
                     <p>{body}</p>
                   </div>
-                  <span className="policy-state">IMPLEMENTED IN REFERENCE</span>
+                  <span className="policy-state">
+                    {state ?? "IMPLEMENTED IN REFERENCE"}
+                  </span>
                 </div>
               ))}
             </div>
