@@ -22,7 +22,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Configurable observation age, independent-source quorum, conflicting-status detection and clock-skew rejection in the fixture gateway.
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with an atomic balance check and idempotency key.
-- A durable SQLite lifecycle event log with serialized transitions, ordering, provenance, and replay-safe event IDs.
+- A durable SQLite lifecycle event log with serialized transitions, provenance, replay-safe event IDs, a SHA-256 chain, and an offline verifier.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
 - Adapter conformance behavior for stable idempotent replay, key reuse conflict and partial or mismatched receipts retained as unresolved evidence.
 - Durable execution decisions and receipts for safe replay and lifecycle recovery.
@@ -34,7 +34,7 @@ This v0.1.0 reference is executable, deterministic and uses synthetic fixtures. 
 - Seven machine-readable scenarios and five example profiles.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
-The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. The lower-level standalone reservation ledger remains a separate helper. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
+The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. The lifecycle log's SHA-256 chain detects content edits and broken links; anchor the exported head hash outside the database to detect truncation. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
 
 ## Web workspace
 

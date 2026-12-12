@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import typer
@@ -21,7 +22,7 @@ from continuity.models import (
     StateEvent,
 )
 from continuity.scenarios import SCENARIOS, run_all, run_scenario
-from continuity.state import LifecycleStore
+from continuity.state import LifecycleIntegrityError, LifecycleStore
 
 app = typer.Typer(no_args_is_help=True, help="Continuity local reference engine")
 
@@ -169,6 +170,31 @@ def inspect_state(
                 sort_keys=True,
             )
         )
+    finally:
+        store.close()
+
+
+@app.command("verify-lifecycle-log")
+def verify_lifecycle_log(
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+    expected_head_hash: str | None = typer.Option(None, "--expected-head-hash"),
+) -> None:
+    """Verify the persisted lifecycle event hash chain."""
+    if not database.is_file():
+        typer.echo(json.dumps({"valid": False, "reason": "DATABASE_NOT_FOUND"}))
+        raise typer.Exit(1)
+    if expected_head_hash is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_head_hash):
+        raise typer.BadParameter("expected head hash must be 64 lowercase hexadecimal characters")
+    try:
+        store = LifecycleStore(database)
+    except LifecycleIntegrityError as error:
+        typer.echo(json.dumps({"valid": False, "reason": "EVENT_HASH_CHAIN_INVALID"}))
+        raise typer.Exit(1) from error
+    try:
+        valid = store.verify_integrity(expected_head_hash)
+        typer.echo(json.dumps({"valid": valid, "head_hash": store.chain_head()}))
+        if not valid:
+            raise typer.Exit(1)
     finally:
         store.close()
 

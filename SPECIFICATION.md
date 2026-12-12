@@ -24,7 +24,7 @@ Revoked, expired, mismatched or out-of-limit authority is `NO_GO`. Critical stal
 
 ## Lifecycle state semantics
 
-The contract split is deliberate: `AUTHORIZED` is a policy result; `SUBMITTED` is an adapter action; `CONFIRMED` describes an adapter receipt; `FINALIZED` is network-specific evidence; `SETTLED` requires institutional reconciliation. The SQLite lifecycle store validates each transition, preserves accepted append order across restarts, records event provenance, and treats exact duplicate submissions as idempotent. It is scoped to one database; it does not provide tamper-proof storage or distributed ordering. See [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
+The contract split is deliberate: `AUTHORIZED` is a policy result; `SUBMITTED` is an adapter action; `CONFIRMED` describes an adapter receipt; `FINALIZED` is network-specific evidence; `SETTLED` requires institutional reconciliation. The SQLite lifecycle store validates each transition, preserves accepted append order across restarts, records event provenance, treats exact duplicate submissions as idempotent, and chains event hashes for offline integrity checks. It is scoped to one database; it does not provide tamper-proof storage or distributed ordering. See [Lifecycle event store](docs/implementation/LIFECYCLE_STORE.md).
 
 ## Signature boundary
 

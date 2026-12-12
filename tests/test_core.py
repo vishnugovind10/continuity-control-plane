@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -59,7 +60,7 @@ from continuity.models import (
     StateEvent,
 )
 from continuity.scenarios import NOW, SCENARIOS, _base, run_scenario
-from continuity.state import LifecycleConflict, LifecycleStore
+from continuity.state import LifecycleConflict, LifecycleIntegrityError, LifecycleStore
 
 
 def test_crypto_inventory_assessment_checks_record_completeness_not_algorithm_safety() -> None:
@@ -729,10 +730,109 @@ def test_lifecycle_store_is_durable_ordered_and_replay_safe(tmp_path: Path) -> N
     assert store.append(validated) == 1
     assert store.append(validated) == 1
     assert store.append(authorized) == 2
+    assert store.verify_integrity()
+    recorded_head = store.chain_head()
+    assert store.verify_integrity(recorded_head)
+    assert not store.verify_integrity("f" * 64)
     store.close()
 
     reopened = LifecycleStore(path)
     assert reopened.events("intent-1") == (validated, authorized)
+
+
+def test_lifecycle_hash_chain_detects_event_tampering(tmp_path: Path) -> None:
+    path = tmp_path / "tampered-lifecycle.sqlite3"
+    store = LifecycleStore(path)
+    event = StateEvent(
+        event_id="event-integrity-1",
+        intent_id="intent-integrity",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    store.append(event)
+    assert store.verify_integrity()
+
+    altered = event.model_copy(update={"source": "database-tampering"}).model_dump_json()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE lifecycle_events SET event_json=? WHERE event_id=?",
+            (altered, event.event_id),
+        )
+
+    assert not store.verify_integrity()
+    with pytest.raises(LifecycleIntegrityError, match="hash chain is invalid"):
+        LifecycleStore(path)
+
+
+def test_lifecycle_hash_chain_migrates_existing_event_table(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-lifecycle.sqlite3"
+    event = StateEvent(
+        event_id="legacy-event-1",
+        intent_id="legacy-intent",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="legacy-store",
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE lifecycle_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, event_json TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO lifecycle_events(event_id,intent_id,event_json) VALUES(?,?,?)",
+            (event.event_id, event.intent_id, event.model_dump_json()),
+        )
+
+    store = LifecycleStore(path)
+    assert store.events(event.intent_id) == (event,)
+    assert store.verify_integrity()
+
+
+def test_lifecycle_verifier_checks_an_external_head_anchor(tmp_path: Path) -> None:
+    from continuity.cli import app
+
+    path = tmp_path / "anchored-lifecycle.sqlite3"
+    store = LifecycleStore(path)
+    first = StateEvent(
+        event_id="anchor-event-1",
+        intent_id="anchor-intent",
+        previous_state="CREATED",
+        next_state="VALIDATED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    second = StateEvent(
+        event_id="anchor-event-2",
+        intent_id="anchor-intent",
+        previous_state="VALIDATED",
+        next_state="AUTHORIZED",
+        occurred_at=NOW,
+        source="test-engine",
+    )
+    store.append(first)
+    store.append(second)
+    expected_head = store.chain_head()
+    store.close()
+
+    runner = CliRunner()
+    valid = runner.invoke(
+        app,
+        ["verify-lifecycle-log", "--database", str(path), "--expected-head-hash", expected_head],
+    )
+    assert valid.exit_code == 0
+    assert '"valid": true' in valid.stdout
+
+    with sqlite3.connect(path) as connection:
+        connection.execute("DELETE FROM lifecycle_events WHERE event_id=?", (second.event_id,))
+    truncated = runner.invoke(
+        app,
+        ["verify-lifecycle-log", "--database", str(path), "--expected-head-hash", expected_head],
+    )
+    assert truncated.exit_code == 1
+    assert '"valid": false' in truncated.stdout
 
 
 def test_lifecycle_store_rejects_conflicting_duplicates_and_transitions() -> None:

@@ -20,6 +20,8 @@ Implemented: signed cryptographic inventory discovery report ingestion. Ed25519 
 
 Implemented: optional OIDC JWKS authentication using the RFC 9068 `at+jwt` access-token profile. The API pins issuer, audience and RS256, requires the profile's `iat`, `jti` and `client_id` claims plus a configured tenant claim, and rejects ID tokens and generic JWTs. Static tokens remain for local development only. Added injectable operational snapshot and execution adapter interfaces. A host can source mandates, exposure, liquidity and observations from institution-controlled systems and provide its idempotent execution adapter; tests verify the trusted snapshot overrides client values and is rechecked before dispatch. No institutional connector is included; the API still defaults to caller assertions and fixture execution. Production identity lifecycle, tenant isolation and API deployment remain open; the Vercel site remains a static synthetic workspace.
 
+Implemented: lifecycle events now carry a database-sequence-bound SHA-256 chain. Existing SQLite logs are migrated on first open; later opens reject invalid chains. `continuity verify-lifecycle-log` recomputes the chain and can compare it with an independently stored head hash, which detects tail truncation. This is tamper-evident integrity checking, not tamper-proof storage; a privileged actor can rewrite the database and hashes unless the head is anchored outside it.
+
 ## Out of scope for the first release
 
 Live custody, chain, payment or Canton integrations; production key custody; distributed consensus; cross-institution settlement; regulatory certification; and customer-specific policy packs.

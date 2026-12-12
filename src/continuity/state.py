@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -28,6 +30,10 @@ from continuity.models import (
 
 class LifecycleConflict(ValueError):
     """Raised when a lifecycle event conflicts with recorded history."""
+
+
+class LifecycleIntegrityError(RuntimeError):
+    """Raised when persisted lifecycle events fail their hash-chain check."""
 
 
 def _serialized(method):
@@ -60,6 +66,77 @@ class LifecycleStore:
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
+    @staticmethod
+    def _event_digest(sequence: int, previous_hash: str, event_json: str) -> str:
+        payload = json.dumps(
+            {"sequence": sequence, "previous_hash": previous_hash, "event_json": event_json},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    @classmethod
+    def _migrate_event_hashes(cls, connection: sqlite3.Connection) -> None:
+        previous_hash = "0" * 64
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            rows = connection.execute(
+                "SELECT sequence,event_json FROM lifecycle_events ORDER BY sequence"
+            ).fetchall()
+            for expected_sequence, row in enumerate(rows, start=1):
+                sequence = int(row["sequence"])
+                if sequence != expected_sequence:
+                    raise LifecycleIntegrityError("legacy lifecycle event sequence is incomplete")
+                event_hash = cls._event_digest(sequence, previous_hash, row["event_json"])
+                connection.execute(
+                    "UPDATE lifecycle_events SET previous_hash=?,event_hash=? WHERE sequence=?",
+                    (previous_hash, event_hash, sequence),
+                )
+                previous_hash = event_hash
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+
+    @classmethod
+    def _verify_event_hashes(cls, connection: sqlite3.Connection) -> bool:
+        previous_hash = "0" * 64
+        rows = connection.execute(
+            "SELECT sequence,event_json,previous_hash,event_hash "
+            "FROM lifecycle_events ORDER BY sequence"
+        )
+        for expected_sequence, row in enumerate(rows, start=1):
+            sequence = int(row["sequence"])
+            if sequence != expected_sequence or row["previous_hash"] != previous_hash:
+                return False
+            expected_hash = cls._event_digest(sequence, previous_hash, row["event_json"])
+            if row["event_hash"] != expected_hash:
+                return False
+            previous_hash = expected_hash
+        return True
+
+    @_serialized
+    def chain_head(self) -> str:
+        """Return the current chain head; store it outside this database as an anchor."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        return row["event_hash"] if row else "0" * 64
+
+    @_serialized
+    def verify_integrity(self, expected_head_hash: str | None = None) -> bool:
+        """Verify the chain and, when supplied, match an independently stored head hash."""
+        with closing(self._connect()) as connection:
+            if not self._verify_event_hashes(connection):
+                return False
+            row = connection.execute(
+                "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        actual_head = row["event_hash"] if row else "0" * 64
+        return expected_head_hash is None or actual_head == expected_head_hash
+
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
             connection.execute(
@@ -68,6 +145,16 @@ class LifecycleStore:
                 "event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, "
                 "event_json TEXT NOT NULL)"
             )
+            event_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(lifecycle_events)")
+            }
+            needs_hash_migration = (
+                "previous_hash" not in event_columns or "event_hash" not in event_columns
+            )
+            if "previous_hash" not in event_columns:
+                connection.execute("ALTER TABLE lifecycle_events ADD COLUMN previous_hash TEXT")
+            if "event_hash" not in event_columns:
+                connection.execute("ALTER TABLE lifecycle_events ADD COLUMN event_hash TEXT")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS lifecycle_intent_order "
                 "ON lifecycle_events(intent_id, sequence)"
@@ -170,6 +257,10 @@ class LifecycleStore:
                 "CREATE INDEX IF NOT EXISTS crypto_ownership_request_order "
                 "ON crypto_ownership_request_history(request_id, sequence)"
             )
+            if needs_hash_migration:
+                self._migrate_event_hashes(connection)
+            elif not self._verify_event_hashes(connection):
+                raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
 
     @staticmethod
     def _save_crypto_migration_request(
@@ -971,11 +1062,21 @@ class LifecycleStore:
             validate_transition(event.previous_state, event.next_state)
         except ValueError as error:
             raise LifecycleConflict(str(error)) from error
+        head = connection.execute(
+            "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        previous_hash = head["event_hash"] if head else "0" * 64
         cursor = connection.execute(
-            "INSERT INTO lifecycle_events(event_id, intent_id, event_json) VALUES(?,?,?)",
-            (event.event_id, event.intent_id, encoded),
+            "INSERT INTO lifecycle_events(event_id, intent_id, event_json,previous_hash) "
+            "VALUES(?,?,?,?)",
+            (event.event_id, event.intent_id, encoded, previous_hash),
         )
-        return int(cursor.lastrowid)
+        sequence = int(cursor.lastrowid)
+        event_hash = self._event_digest(sequence, previous_hash, encoded)
+        connection.execute(
+            "UPDATE lifecycle_events SET event_hash=? WHERE sequence=?", (event_hash, sequence)
+        )
+        return sequence
 
     @_serialized
     def reserve_and_append(
