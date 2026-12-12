@@ -93,7 +93,9 @@ client secrets, private keys, or any credential in a `VITE_*` variable. The
 public shared demo intentionally has no institution endpoint configured. The
 Live API form remains editable when defaults are supplied; values saved in an
 existing browser tab's session take precedence until that tab's session storage
-is cleared.
+is cleared. The Vercel build rejects non-HTTPS non-loopback endpoints, invalid
+API origins, OIDC issuers with query or fragment components, and configured
+scopes that omit `openid` or `evaluate`.
 
 For each newly provisioned tenant, update the explicit tenant allowlist, execution
 endpoint map, recovery trust-key map and identity-provider tenant mapping in one

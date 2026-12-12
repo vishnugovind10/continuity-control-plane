@@ -104,7 +104,10 @@ they are public configuration, not secrets. Never set API tokens, client
 secrets, private keys, or other credentials as `VITE_*` values. Configure the
 variables in the Vercel project's environment settings and redeploy to apply
 them. Previously saved tab-session settings take precedence over new build
-defaults until that tab's session storage is cleared.
+defaults until that tab's session storage is cleared. Vite validates configured
+API origins, OIDC issuers, client-ID length, and the required `openid` and
+`evaluate` scopes before building; insecure non-loopback HTTP endpoints fail
+the build.
 
 The Live API page uses the institution's OIDC discovery metadata and
 authorization-code flow with PKCE S256. Register the exact callback displayed
