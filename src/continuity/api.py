@@ -330,6 +330,7 @@ class ApiService:
     database_path: str
     tenant_stores: dict[str, LifecycleStore]
     tenant_store_lock: RLock
+    allowed_tenants: frozenset[str]
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None
     operational_snapshot_provider: OperationalSnapshotProvider | None = None
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None
@@ -441,6 +442,12 @@ def _service_from_environment() -> ApiService:
     try:
         configured = json.loads(raw_credentials) if raw_credentials else {}
         raw_discovery_keys = json.loads(os.environ.get("CONTINUITY_CRYPTO_DISCOVERY_KEYS", "{}"))
+        raw_allowed_tenants = os.environ.get("CONTINUITY_OIDC_ALLOWED_TENANTS", "")
+        allowed_tenants = (
+            frozenset(value.strip() for value in raw_allowed_tenants.split(",") if value.strip())
+            if raw_allowed_tenants
+            else None
+        )
         credentials = {
             token_id: ApiCredential(
                 token=entry["token"],
@@ -473,6 +480,7 @@ def _service_from_environment() -> ApiService:
             clock=lambda: datetime.now(UTC),
             trusted_discovery_keys=discovery_keys,
             jwt_authenticator=jwt_authenticator,
+            allowed_tenants=allowed_tenants,
         )
     except ValueError as error:
         raise RuntimeError("invalid API token or trusted public key configuration") from error
@@ -486,6 +494,7 @@ def _create_service(
     clock: Callable[[], datetime],
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
+    allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
     recovery_evidence_max_age_seconds: int = 60,
@@ -499,6 +508,22 @@ def _create_service(
         raise ValueError("recovery evidence maximum age must be positive")
     if recovery_evidence_future_skew_seconds < 0:
         raise ValueError("recovery evidence future skew cannot be negative")
+    credential_tenants = frozenset(credential.tenant_id for credential in credentials.values())
+    if jwt_authenticator is not None and not allowed_tenants:
+        raise ValueError("an explicit allowed_tenants registry is required for OIDC authentication")
+    if allowed_tenants is None:
+        allowed_tenants = credential_tenants
+    if (
+        not allowed_tenants
+        or any(
+            not tenant_id.strip()
+            or tenant_id != tenant_id.strip()
+            or len(tenant_id) > 128
+            for tenant_id in allowed_tenants
+        )
+        or not credential_tenants.issubset(allowed_tenants)
+    ):
+        raise ValueError("allowed_tenants must contain valid, provisioned tenant IDs")
     seen_tokens: set[str] = set()
     for token_id, credential in credentials.items():
         if not token_id.strip() or len(credential.token) < 32:
@@ -534,6 +559,7 @@ def _create_service(
         database_path=str(database_path),
         tenant_stores={"default": store},
         tenant_store_lock=RLock(),
+        allowed_tenants=allowed_tenants,
         jwt_authenticator=jwt_authenticator,
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
@@ -550,6 +576,7 @@ def create_app(
     clock: Callable[[], datetime] | None = None,
     trusted_discovery_keys: Mapping[str, bytes] | None = None,
     jwt_authenticator: JwtAccessTokenAuthenticator | None = None,
+    allowed_tenants: frozenset[str] | None = None,
     operational_snapshot_provider: OperationalSnapshotProvider | None = None,
     recovery_evidence_verifier: RecoveryEvidenceVerifier | None = None,
     recovery_evidence_max_age_seconds: int = 60,
@@ -591,6 +618,7 @@ def create_app(
             clock=clock or (lambda: datetime.now(UTC)),
             trusted_discovery_keys=trusted_discovery_keys,
             jwt_authenticator=jwt_authenticator,
+            allowed_tenants=allowed_tenants,
             operational_snapshot_provider=operational_snapshot_provider,
             recovery_evidence_verifier=recovery_evidence_verifier,
             recovery_evidence_max_age_seconds=recovery_evidence_max_age_seconds,
@@ -640,6 +668,11 @@ def create_app(
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="token lacks required scope",
+                )
+            if identity.tenant_id not in service.allowed_tenants:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="tenant is not provisioned for this API",
                 )
             tenant_service = service.for_tenant(identity.tenant_id)
             return replace(

@@ -73,6 +73,7 @@ def _app(
     credentials=None,
     trusted_discovery_keys=None,
     jwt_authenticator=None,
+    allowed_tenants=None,
     operational_snapshot_provider=None,
     recovery_evidence_verifier=None,
     execution_adapter=None,
@@ -90,6 +91,7 @@ def _app(
         clock=lambda: NOW,
         trusted_discovery_keys=trusted_discovery_keys,
         jwt_authenticator=jwt_authenticator,
+        allowed_tenants=allowed_tenants,
         operational_snapshot_provider=operational_snapshot_provider,
         recovery_evidence_verifier=recovery_evidence_verifier,
         execution_adapter=execution_adapter,
@@ -152,6 +154,23 @@ def test_api_rejects_ambiguous_or_empty_credentials(tmp_path) -> None:
             key,
             tmp_path / "api.sqlite3",
             clock=lambda: NOW,
+        )
+
+
+def test_oidc_api_requires_explicit_tenant_provisioning(tmp_path) -> None:
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("5c" * 32))
+    authenticator = JwtAccessTokenAuthenticator(
+        issuer="https://identity.example.test/",
+        audience="continuity-api",
+        tenant_claim="tenant_id",
+        jwks_client=PyJWKClient("https://identity.example.test/jwks"),
+    )
+    with pytest.raises(ValueError, match="allowed_tenants"):
+        create_app(
+            credentials={},
+            trusted_public_key=key.public_key().public_bytes_raw(),
+            jwt_authenticator=authenticator,
+            database_path=tmp_path / "oidc-unprovisioned.sqlite3",
         )
 
 
@@ -380,7 +399,12 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
             headers={"kid": "continuity-test-key", "typ": overrides.get("typ", "at+jwt")},
         )
 
-    app, _ = _app(tmp_path, credentials={}, jwt_authenticator=authenticator)
+    app, _ = _app(
+        tmp_path,
+        credentials={},
+        jwt_authenticator=authenticator,
+        allowed_tenants=frozenset({"institution-a", "institution-b"}),
+    )
     try:
         with TestClient(app) as client:
             token_a = access_token()
@@ -411,6 +435,14 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
             other_tenant = client.get("/v1/crypto/inventory", headers=_authorization(token_b))
             assert other_tenant.status_code == 200
             assert other_tenant.json()["records"] == []
+
+            unprovisioned = client.get(
+                "/v1/crypto/inventory",
+                headers=_authorization(access_token(tenant_id="institution-c")),
+            )
+            assert unprovisioned.status_code == 403
+            assert unprovisioned.json()["detail"] == "tenant is not provisioned for this API"
+            assert "institution-c" not in app.state.api_service.tenant_stores
 
             no_scope = client.get(
                 "/v1/crypto/inventory", headers=_authorization(access_token(scope="openid"))
@@ -477,7 +509,10 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
         ),
     )
     unavailable_app, _ = _app(
-        tmp_path / "unavailable", credentials={}, jwt_authenticator=unavailable_authenticator
+        tmp_path / "unavailable",
+        credentials={},
+        jwt_authenticator=unavailable_authenticator,
+        allowed_tenants=frozenset({"institution-a"}),
     )
     with TestClient(unavailable_app) as client:
         unavailable = client.get("/v1/crypto/inventory", headers=_authorization(access_token()))

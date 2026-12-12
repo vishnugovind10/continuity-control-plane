@@ -26,6 +26,8 @@ Implemented: ordered provider failover is allowed only after an adapter explicit
 
 Implemented: `HttpJsonOperationalSnapshotProvider` fetches bounded, tenant/principal/intent-bound snapshots over HTTPS, validates the returned contract, and requires the mandate key to match a host-configured Ed25519 pin. This is a transport integration; institution-owned source authentication, source consistency, and deployment operations remain the host's responsibility.
 
+Implemented: OIDC tenant claims must belong to an explicit provisioned-tenant registry before API storage is opened or allocated. Static-token tenant access continues to derive from configured credentials. This is an application-level tenant partition; storage ACLs and hardened infrastructure isolation remain deployment work.
+
 ## Next implementation priorities
 
 - Replace local token identity and tenant database partitioning with institution-operated identity, authorization, and hardened tenant isolation.

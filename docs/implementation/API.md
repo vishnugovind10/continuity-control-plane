@@ -37,6 +37,7 @@ $env:CONTINUITY_OIDC_ISSUER = "https://identity.example.org/tenant/v2.0"
 $env:CONTINUITY_OIDC_AUDIENCE = "continuity-api"
 $env:CONTINUITY_OIDC_JWKS_URI = "https://identity.example.org/tenant/discovery/v2.0/keys"
 $env:CONTINUITY_OIDC_TENANT_CLAIM = "tenant_id"
+$env:CONTINUITY_OIDC_ALLOWED_TENANTS = "institution-a,institution-b"
 ```
 
 The issuer and JWKS URL must use HTTPS. Continuity verifies signatures using
@@ -47,6 +48,11 @@ Permissions must be in a space-delimited `scope` claim or
 a string-array `scp` claim. The `sub` identifies the local actor and the tenant
 claim selects that tenant's SQLite partition. Invalid tokens return `401`,
 missing scopes return `403`, and an unavailable JWKS endpoint returns `503`.
+The deployment must also provision an explicit comma-separated
+`CONTINUITY_OIDC_ALLOWED_TENANTS` registry. A valid token for an unprovisioned
+tenant receives `403` before a tenant store is created. This prevents arbitrary
+signed tenant claims from allocating storage. With static tokens, the allowed
+tenant set is derived from the configured credentials.
 JWKS responses are cached for five minutes. Configure the identity provider to
 issue access tokens for this API audience and map its tenant and scope claims
 explicitly. Static-token and OIDC settings cannot be enabled together.
