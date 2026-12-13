@@ -1,0 +1,141 @@
+{
+  "$defs": {
+    "PolicyApprovalStatus": {
+      "enum": [
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "CONSUMED",
+        "STALE"
+      ],
+      "title": "PolicyApprovalStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "request_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "intent_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Intent Id",
+      "type": "string"
+    },
+    "intent_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Intent Sha256",
+      "type": "string"
+    },
+    "decision_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Decision Id",
+      "type": "string"
+    },
+    "condition": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Condition",
+      "type": "string"
+    },
+    "request_reason": {
+      "maxLength": 2000,
+      "minLength": 10,
+      "title": "Request Reason",
+      "type": "string"
+    },
+    "requested_by": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Requested By",
+      "type": "string"
+    },
+    "requested_at": {
+      "format": "date-time",
+      "title": "Requested At",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/PolicyApprovalStatus",
+      "default": "PENDING"
+    },
+    "reviewed_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed By"
+    },
+    "reviewed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed At"
+    },
+    "review_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Review Reason"
+    },
+    "consumed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Consumed At"
+    }
+  },
+  "required": [
+    "request_id",
+    "intent_id",
+    "intent_sha256",
+    "decision_id",
+    "condition",
+    "request_reason",
+    "requested_by",
+    "requested_at",
+    "expires_at"
+  ],
+  "title": "PolicyApproval",
+  "type": "object"
+}

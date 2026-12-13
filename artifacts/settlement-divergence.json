@@ -23,8 +23,9 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "586becf7b8b3095aba0b40b99951390dc510bc218765feaf8a2ab229a06a1989",
+    "content_sha256": "32cee05ce485224ce047f86172de937e34a5c0522664f4e29babc1574db3d166",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-settlement-divergence",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -32,6 +33,7 @@
       "outcome": "GO",
       "policy_version": "local-reference-v1",
       "reason_codes": [],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": {
@@ -136,7 +138,7 @@
       "status": "MISMATCHED"
     },
     "schema_version": "2.0",
-    "signature": "51a141ee0b3d39c49f28697676bcfc478eb6e373e97d633388026ab900e68590710db41c96adc1012e047826d07e7426101d0251831dabb338d7554889181404",
+    "signature": "24a020c383e687e241719d8d4b7cbf1cdf518906bd7cd104a91e07cc98f254336ed4a0f3c969835724498687483e0d2a89351849f46fb90a6706ce019f802902",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

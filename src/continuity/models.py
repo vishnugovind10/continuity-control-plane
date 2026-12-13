@@ -105,6 +105,44 @@ class Decision(StrictModel):
     evaluated_at: datetime
     expires_at: datetime
     policy_version: str = "local-reference-v1"
+    required_human_actions: tuple[str, ...] = ()
+    approval_condition: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PolicyApprovalStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    CONSUMED = "CONSUMED"
+    STALE = "STALE"
+
+
+class PolicyApproval(StrictModel):
+    request_id: str = Field(min_length=1, max_length=256)
+    intent_id: str = Field(min_length=1, max_length=256)
+    intent_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decision_id: str = Field(min_length=1, max_length=256)
+    condition: str = Field(min_length=1, max_length=128)
+    request_reason: str = Field(min_length=10, max_length=2000)
+    requested_by: str = Field(min_length=1, max_length=256)
+    requested_at: datetime
+    expires_at: datetime
+    status: PolicyApprovalStatus = PolicyApprovalStatus.PENDING
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    review_reason: str | None = None
+    consumed_at: datetime | None = None
+
+
+class PolicyApprovalSubmission(StrictModel):
+    request_id: str = Field(min_length=1, max_length=256)
+    decision_id: str = Field(min_length=1, max_length=256)
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+class PolicyApprovalReviewRequest(StrictModel):
+    decision: Literal["APPROVE", "REJECT"]
+    reason: str = Field(min_length=10, max_length=2000)
 
 
 class SignatureEnvelope(StrictModel):

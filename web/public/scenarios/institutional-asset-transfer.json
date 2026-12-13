@@ -20,8 +20,9 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "ac4f38e9d421419db0919e35b9a6ec99d434875d7cf3fe601868c99557adf664",
+    "content_sha256": "c9f37f432943c4fbbddc912834668ef9d958220470848481b9081be712cabec7",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-institutional-asset-transfer",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -29,6 +30,7 @@
       "outcome": "GO",
       "policy_version": "local-reference-v1",
       "reason_codes": [],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": {
@@ -130,7 +132,7 @@
       "status": "MATCHED"
     },
     "schema_version": "2.0",
-    "signature": "ff55543018c51f3acf1c64e57a2d0ba60ae87920e687dfc5d12ef4e1f6f395c56772a2ff921bf5e99f16fe5200a9ec5be6817551819dac7fb709fc89143b7706",
+    "signature": "9e944cce6e053f0c961053af3e97defa4768ee44b31d8122796119d8b2abcf33bc6a861814714b1f88b7769650a81ecb729f0a265a7738eb5798b3db9571ea0b",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

@@ -23,8 +23,9 @@
         "status": "PARTIAL"
       }
     },
-    "content_sha256": "881d5f3a1dc3ddf55ef62f14bebe9a016fff6e737baa8f0b23d72cccaa9283bd",
+    "content_sha256": "2754649e6f469b8e1b4be5a457fe11f8f9f123e1fca8c2786c0f76444024c6d6",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-partial-settlement",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -34,6 +35,7 @@
       "reason_codes": [
         "EXECUTION_OUTCOME_UNKNOWN"
       ],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": {
@@ -138,7 +140,7 @@
       "status": "PARTIALLY_MATCHED"
     },
     "schema_version": "2.0",
-    "signature": "85944fe9313f6d5bedf4c4ac9f51727f5606d5f9d74ed659bf4cc44c8aa149099e7d7b8382e745bad22f434dd3663d61b490b2152b5fe02c4c3e2edca1633c01",
+    "signature": "1f20303d29309ff1cee93670a9e621f7791a169467026aaa51652145055930d7bbf193f42513ce0970041300a3897122dbcaa917e581bc9c3bc1571161e6f708",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

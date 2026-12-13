@@ -22,8 +22,9 @@
         "status": "SETTLED"
       }
     },
-    "content_sha256": "7bf3a275f701846a1ab734981f02f0caf8ba7ee2d9998b7bbb8271d191f75a03",
+    "content_sha256": "0e6ebda3f9825f7bc006ff0b344971decbe8de8ab4bd3d953ecf18f2f79a9b6d",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-beneficiary-substitution",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -31,6 +32,7 @@
       "outcome": "GO",
       "policy_version": "local-reference-v1",
       "reason_codes": [],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": {
@@ -134,7 +136,7 @@
       "status": "MISMATCHED"
     },
     "schema_version": "2.0",
-    "signature": "b97a907e61a60f7c6197881b1dc4efffe74adaa082f967f90842a57f48f22ab8092934a0dada39f71227743deee6c077d38758babdefd1184d4d420a6ade9f0a",
+    "signature": "2a0ba0f130153b18324cade1074107db38977106766898a26a94ddf1b869ada964b03526147fbbcb101e9b912a6f59cf7b1fe7c85c4ab00eebdcb6c7822f7d04",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

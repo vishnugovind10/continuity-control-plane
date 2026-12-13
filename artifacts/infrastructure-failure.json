@@ -26,8 +26,9 @@
       "institutional_ledger_beneficiary": null,
       "institutional_ledger_entry": null
     },
-    "content_sha256": "84e31e24fc862239494ffea4cd670549638748b04867a0eac9b67e4befa3374b",
+    "content_sha256": "83f401223bac1bc540f21b99babeed264ec286815006359fa82945b60734cb28",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-infrastructure-failure",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -38,6 +39,7 @@
         "EXECUTION_STATUS_UNKNOWN",
         "PROVIDER_DEGRADED"
       ],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": null,
@@ -103,7 +105,7 @@
     ],
     "reconciliation": null,
     "schema_version": "2.0",
-    "signature": "bc86f43f7dc86a1f0f5fddee712c31d5ec707a56998bfaa85db8b6009e410f1c9b989969a905ad0912efc9c757faf8e399a69b2f90c6a91fcea0eac45bbdee08",
+    "signature": "8363d3f36d4f81a809fb946302a45175218408ccb6056feef0ac7c06e2327f059cd4208a9b2e561f7cf96be1ed43d020c40cea81dec94f33736a9a7aea932b01",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

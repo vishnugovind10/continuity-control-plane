@@ -66,6 +66,10 @@ from continuity.models import (
     Intent,
     Mandate,
     Observation,
+    PolicyApproval,
+    PolicyApprovalReviewRequest,
+    PolicyApprovalStatus,
+    PolicyApprovalSubmission,
     Reconciliation,
     ReconciliationRecord,
     ReconciliationRules,
@@ -321,6 +325,9 @@ API_SCOPES = frozenset(
         "settlement:record:request",
         "recovery:read",
         "recovery:review",
+        "approval:request",
+        "approval:read",
+        "approval:review",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -519,6 +526,7 @@ class IntentRequest(StrictModel):
 
 class ExecuteRequest(IntentRequest):
     idempotency_key: str = Field(min_length=1, max_length=200)
+    approval_request_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class ReconciliationRequest(StrictModel):
@@ -632,7 +640,12 @@ class ApiService:
             mandate_chain_signatures=request.mandate_chain_signatures,
         )
 
-    def gateway(self, request: IntentRequest) -> ExecutionGateway:
+    def gateway(
+        self,
+        request: IntentRequest,
+        *,
+        approval_request: PolicyApproval | None = None,
+    ) -> ExecutionGateway:
         adapter = self.adapter
         if self.execution_adapters_by_tenant is not None:
             tenant_id = self.identity.tenant_id if self.identity is not None else None
@@ -646,6 +659,9 @@ class ApiService:
             clock=self.clock,
             lifecycle=self.store,
             adapter=adapter,
+            approved_condition=approval_request.condition if approval_request else None,
+            approval_request_id=approval_request.request_id if approval_request else None,
+            approval_decision_id=approval_request.decision_id if approval_request else None,
         )
 
     def evaluate(self, request: IntentRequest) -> Decision:
@@ -1113,7 +1129,7 @@ def create_app(
 
     api = FastAPI(
         title="Continuity Control Plane API",
-        version="0.2.1",
+        version="0.3.0",
         description=(
             "Authenticated reference API with injectable execution and operational providers."
         ),
@@ -1278,7 +1294,11 @@ def create_app(
         service: ApiService = Depends(require_scope("audit:anchor")),
     ) -> dict[str, object]:
         checkpoint = service.store.audit_checkpoint()
-        if not checkpoint["lifecycle"]["valid"] or not checkpoint["reconciliation"]["valid"]:
+        if (
+            not checkpoint["lifecycle"]["valid"]
+            or not checkpoint["reconciliation"]["valid"]
+            or not checkpoint["policy_approvals"]["valid"]
+        ):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="audit chains failed integrity verification",
@@ -1307,12 +1327,65 @@ def create_app(
         service: ApiService = Depends(require_scope("execute")),
     ) -> dict[str, object]:
         try:
+            existing_record = service.store.execution_record(payload.intent.intent_id)
+            if existing_record is not None:
+                if (
+                    existing_record.idempotency_key != payload.idempotency_key
+                    or service.store.execution_intent_digest(payload.intent.intent_id)
+                    != intent_digest(payload.intent)
+                ):
+                    raise LifecycleConflict("IDEMPOTENCY_KEY_CONFLICT")
+                return {
+                    "decision": existing_record.decision.model_dump(mode="json"),
+                    "state": existing_record.state.value,
+                    "receipt": (
+                        existing_record.receipt.model_dump(mode="json")
+                        if existing_record.receipt
+                        else None
+                    ),
+                }
             service.store.bind_api_intent(
                 payload.intent,
                 bound_by=service.actor_id or "unknown",
                 bound_at=service.clock(),
             )
-            result = service.gateway(payload).execute(payload.intent, payload.idempotency_key)
+            gateway = service.gateway(payload)
+            initial_snapshot = gateway._load_snapshot()
+            decision = (
+                gateway._snapshot_unavailable(payload.intent)
+                if initial_snapshot is None
+                else gateway._decision(payload.intent, initial_snapshot)
+            )
+            service.store.save_decision(decision)
+            approval_request = None
+            if decision.outcome.value == "CONDITIONAL":
+                if payload.approval_request_id is None:
+                    return {
+                        "decision": decision.model_dump(mode="json"),
+                        "state": "AWAITING_APPROVAL",
+                        "receipt": None,
+                    }
+                approval_request = service.store.policy_approval(payload.approval_request_id)
+                if (
+                    approval_request is None
+                    or approval_request.status != PolicyApprovalStatus.APPROVED
+                    or approval_request.intent_id != payload.intent.intent_id
+                    or approval_request.intent_sha256 != intent_digest(payload.intent)
+                    or approval_request.decision_id != decision.decision_id
+                    or approval_request.condition != decision.approval_condition
+                    or approval_request.expires_at <= service.clock()
+                    or approval_request.reviewed_by == approval_request.requested_by
+                ):
+                    raise LifecycleConflict("POLICY_APPROVAL_INVALID_OR_EXPIRED")
+            elif payload.approval_request_id is not None:
+                raise LifecycleConflict("POLICY_APPROVAL_NO_LONGER_REQUIRED")
+            if decision.outcome.value == "CONDITIONAL" and approval_request is not None:
+                gateway = service.gateway(payload, approval_request=approval_request)
+            result = gateway.execute(
+                payload.intent,
+                payload.idempotency_key,
+                initial_snapshot=initial_snapshot,
+            )
         except LifecycleConflict as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
         service.store.save_decision(result.decision)
@@ -1321,6 +1394,104 @@ def create_app(
             "state": result.state,
             "receipt": result.receipt.model_dump(mode="json") if result.receipt else None,
         }
+
+    @api.post("/v1/intents/{intent_id}/approvals")
+    def request_policy_approval(
+        intent_id: str,
+        payload: PolicyApprovalSubmission,
+        principal: ApiPrincipal = Depends(require_principal("approval:request")),
+    ) -> dict[str, object]:
+        service = principal.service
+        decision = service.store.decision(intent_id)
+        intent_sha256 = service.store.api_intent_digest(intent_id)
+        if decision is None or intent_sha256 is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="intent decision not found"
+            )
+        if decision.outcome.value != "CONDITIONAL" or decision.decision_id != payload.decision_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="POLICY_APPROVAL_DECISION_STALE",
+            )
+        condition = decision.approval_condition
+        if not condition:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="POLICY_APPROVAL_CONDITION_MISSING",
+            )
+        now = service.clock()
+        try:
+            request, created = service.store.submit_policy_approval(
+                PolicyApproval(
+                    request_id=payload.request_id,
+                    intent_id=intent_id,
+                    intent_sha256=intent_sha256,
+                    decision_id=decision.decision_id,
+                    condition=condition,
+                    request_reason=payload.reason,
+                    requested_by=principal.credential_id,
+                    requested_at=now,
+                    expires_at=decision.expires_at,
+                )
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        return {"request": request.model_dump(mode="json"), "created": created}
+
+    @api.get("/v1/approvals/{request_id}")
+    def inspect_policy_approval(
+        request_id: str,
+        principal: ApiPrincipal = Depends(require_principal("approval:read")),
+    ) -> PolicyApproval:
+        request = principal.service.store.policy_approval(request_id)
+        if request is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="approval not found")
+        return request
+
+    @api.get("/v1/approvals/{request_id}/history")
+    def policy_approval_history(
+        request_id: str,
+        after_sequence: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=100),
+        principal: ApiPrincipal = Depends(require_principal("approval:read")),
+    ) -> dict[str, object]:
+        rows = principal.service.store.policy_approval_history(
+            request_id, after_sequence=after_sequence, limit=limit
+        )
+        if not rows and principal.service.store.policy_approval(request_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="approval not found")
+        page = rows[:limit]
+        return {
+            "request_id": request_id,
+            "events": [
+                {
+                    "sequence": sequence,
+                    "approval": record.model_dump(mode="json"),
+                    "previous_hash": previous_hash,
+                    "record_hash": record_hash,
+                }
+                for sequence, record, previous_hash, record_hash in page
+            ],
+            "has_more": len(rows) > limit,
+            "next_after_sequence": page[-1][0] if len(rows) > limit else None,
+        }
+
+    @api.post("/v1/approvals/{request_id}/review")
+    def review_policy_approval(
+        request_id: str,
+        payload: PolicyApprovalReviewRequest,
+        principal: ApiPrincipal = Depends(require_principal("approval:review")),
+    ) -> PolicyApproval:
+        try:
+            return principal.service.store.review_policy_approval(
+                request_id,
+                reviewer=principal.credential_id,
+                approved=payload.decision == "APPROVE",
+                reason=payload.reason,
+                reviewed_at=principal.service.clock(),
+            )
+        except (LifecycleConflict, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 
     @api.post("/v1/observations")
     def submit_observation(

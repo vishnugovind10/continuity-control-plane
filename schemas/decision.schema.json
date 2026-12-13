@@ -50,6 +50,28 @@
       "default": "local-reference-v1",
       "title": "Policy Version",
       "type": "string"
+    },
+    "required_human_actions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Human Actions",
+      "type": "array"
+    },
+    "approval_condition": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approval Condition"
     }
   },
   "required": [

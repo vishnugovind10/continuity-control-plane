@@ -14,7 +14,7 @@ Each stage has its own data and decision. Network finality is not institutional 
 
 ## Current implementation
 
-This v0.2.1 reference is executable, deterministic and uses synthetic fixtures. It implements:
+This v0.3.0 reference is executable, deterministic and uses synthetic fixtures. It implements:
 
 - Strict Pydantic contracts for intents, mandates, decisions, execution receipts, observations, reconciliation and evidence.
 - Ed25519 signatures for mandate snapshots and evidence bundles.
@@ -22,9 +22,10 @@ This v0.2.1 reference is executable, deterministic and uses synthetic fixtures. 
 - Configurable observation age, independent-source quorum, conflicting-status detection and clock-skew rejection in the fixture gateway.
 - Deterministic authority and policy checks, including revocation, time windows, resource/action separation, transaction limits, aggregate limits, staleness and a modeled cryptographic downgrade.
 - A local SQLite reservation ledger with atomic balance and institution-wide exposure checks per economic unit, plus an idempotency key.
+- Conditional policy decisions with separate request/review scopes, maker-checker enforcement, decision and intent binding, expiry, and one-time approval consumption at reservation.
 - A durable SQLite lifecycle event log with serialized transitions, provenance, replay-safe event IDs, a SHA-256 chain, and an offline verifier.
-- An online SQLite backup command that verifies the database and both lifecycle and reconciliation evidence chains before returning a snapshot digest.
-- A tenant-scoped audit checkpoint API and CLI archiver for independently retaining verified lifecycle and reconciliation chain heads.
+- An online SQLite backup command that verifies the database and lifecycle, reconciliation, and policy approval evidence chains before returning a snapshot digest.
+- A tenant-scoped audit checkpoint API and CLI archiver for independently retaining all three verified evidence chain heads.
 - Scope-protected Prometheus request metrics with bounded route labels, status counters, latency histograms and in-flight request counts.
 - Per-process concurrency backpressure with configurable capacity, fast overload responses and health probes that remain available under saturation.
 - A fixture execution gateway that rechecks signed authority before dispatch and preserves uncertain outcomes.
@@ -41,7 +42,7 @@ This v0.2.1 reference is executable, deterministic and uses synthetic fixtures. 
 - A shared-engine profile evaluator for bank, custodian, token issuer, infrastructure provider and autonomous-agent configurations. It exercises profile resource, action, asset, counterparty and exposure limits without dispatching an operation.
 - JSON Schemas for the external contract subset, CI, adversarial tests and property-based tests.
 
-The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A reservation checks available balance and institution-wide exposure atomically against other held reservations with the same economic unit, preventing concurrent agents from using the same stale exposure snapshot to exceed its limit. The trusted snapshot must report current exposure excluding those held reservations; the institution must supply exposure in the intent's economic unit. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. The lifecycle log's SHA-256 chain detects content edits and broken links; anchor the exported head hash outside the database to detect truncation. Neither store is distributed, tamper-proof or replicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
+The fixture gateway stores its claims, expiring pre-dispatch reservations, lifecycle events and execution records in one local SQLite database; reservation transitions and terminal result writes are atomic within that database. A reservation checks available balance and institution-wide exposure atomically against other held reservations with the same economic unit, preventing concurrent agents from using the same stale exposure snapshot to exceed its limit. The trusted snapshot must report current exposure excluding those held reservations; the institution must supply exposure in the intent's economic unit. A claim with no lifecycle events can be reclaimed after two minutes, and a generation check fences the prior worker out. Claims with events require review. A reservation expires after five minutes by default only while its operation remains `RESERVED`; once submitted, it stays held until settlement policy releases it. Lifecycle, reconciliation, and policy approval records have SHA-256 chains that detect edits and broken links; anchor exported head hashes outside the database to detect truncation. The stores remain single-database, tamper-evident rather than tamper-proof, and unreplicated. Use a file-backed `LifecycleStore` for restart persistence; the default in-memory store is for tests and local demonstrations. The fixture adapter is not connected to an external system. The included fixed scenario signing key is public test material and is never suitable for real assets.
 
 ## Web workspace
 
@@ -126,6 +127,9 @@ continuity run-scenario settlement-divergence
 continuity run-scenario partial-settlement
 continuity run-all --output-dir artifacts
 continuity verify-evidence artifacts/institutional-asset-transfer.json
+continuity verify-policy-approval-log --database continuity.sqlite3
+continuity backup-state --database continuity.sqlite3 --output backups/continuity.sqlite3
+continuity verify-state --database backups/continuity.sqlite3
 continuity assess-crypto-inventory examples/crypto-inventory.json
 continuity verify-crypto-discovery signed-report.json --public-key-hex TRUSTED_PUBLIC_KEY_HEX
 continuity inspect-state <intent-id> --database continuity.sqlite3

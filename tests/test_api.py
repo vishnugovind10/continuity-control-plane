@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -49,7 +50,7 @@ from continuity.models import (
 )
 from continuity.reference_host import build_demo_app
 from continuity.scenarios import NOW, _base
-from continuity.state import LifecycleStore
+from continuity.state import LifecycleIntegrityError, LifecycleStore
 
 FULL_SCOPES = frozenset(
     {
@@ -63,6 +64,9 @@ FULL_SCOPES = frozenset(
         "settlement:record:request",
         "recovery:read",
         "recovery:review",
+        "approval:request",
+        "approval:read",
+        "approval:review",
         "reconcile",
         "evidence:read",
         "evidence:verify",
@@ -1191,6 +1195,155 @@ def test_oidc_jwt_authentication_validates_signature_issuer_audience_scope_and_t
         assert unavailable.status_code == 503
 
 
+def test_conditional_policy_requires_independent_approval_before_execution(tmp_path) -> None:
+    intent, mandate = _base("conditional-policy-approval")
+    signer = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("62" * 32))
+    mandate_signature = sign_mandate(mandate, signer)
+    condition = "TREASURY_APPROVAL_REQUIRED"
+
+    def snapshot_provider(_identity, _intent):
+        return OperationalSnapshot(
+            mandate=mandate,
+            mandate_signature=mandate_signature,
+            trusted_public_key=signer.public_key().public_bytes_raw(),
+            available_balance=Decimal("100"),
+            observation_fresh=True,
+            approval_requirement=condition,
+        )
+
+    maker_token = "maker-token-with-at-least-32-random-characters"
+    checker_token = "checker-token-with-at-least-32-random-characters"
+    app, _ = _app(
+        tmp_path,
+        credentials={
+            "maker": ApiCredential(
+                maker_token,
+                frozenset(
+                    {
+                        "evaluate",
+                        "execute",
+                        "approval:request",
+                        "approval:read",
+                        "approval:review",
+                        "inspect",
+                    }
+                ),
+            ),
+            "checker": ApiCredential(
+                checker_token,
+                frozenset({"approval:read", "approval:review", "audit:anchor"}),
+            ),
+        },
+        operational_snapshot_provider=snapshot_provider,
+    )
+    maker_headers = _authorization(maker_token)
+    checker_headers = _authorization(checker_token)
+    intent_request = {"intent": intent.model_dump(mode="json")}
+
+    with TestClient(app) as client:
+        decision_response = client.post(
+            "/v1/intents/evaluate", json=intent_request, headers=maker_headers
+        )
+        assert decision_response.status_code == 200
+        decision = decision_response.json()
+        assert decision["outcome"] == "CONDITIONAL"
+        assert decision["approval_condition"] == condition
+        assert decision["required_human_actions"] == ["INDEPENDENT_APPROVAL"]
+
+        execute_request = {
+            **intent_request,
+            "idempotency_key": "conditional-policy-key",
+        }
+        held = client.post("/v1/intents/execute", json=execute_request, headers=maker_headers)
+        assert held.status_code == 200
+        assert held.json()["state"] == "AWAITING_APPROVAL"
+        assert held.json()["receipt"] is None
+        assert (
+            client.get(
+                f"/v1/intents/{intent.intent_id}/state", headers=maker_headers
+            ).status_code
+            == 404
+        )
+
+        submitted = client.post(
+            f"/v1/intents/{intent.intent_id}/approvals",
+            json={
+                "request_id": "conditional-approval-1",
+                "decision_id": decision["decision_id"],
+                "reason": "Treasury policy requires a second person to review this payment.",
+            },
+            headers=maker_headers,
+        )
+        assert submitted.status_code == 200
+        assert submitted.json()["request"]["status"] == "PENDING"
+
+        self_review = client.post(
+            "/v1/approvals/conditional-approval-1/review",
+            json={"decision": "APPROVE", "reason": "I approve this request."},
+            headers=maker_headers,
+        )
+        assert self_review.status_code == 409
+        assert self_review.json()["detail"] == "POLICY_APPROVAL_SELF_REVIEW_FORBIDDEN"
+
+        approved = client.post(
+            "/v1/approvals/conditional-approval-1/review",
+            json={
+                "decision": "APPROVE",
+                "reason": "Reviewed against treasury mandate and supporting records.",
+            },
+            headers=checker_headers,
+        )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "APPROVED"
+
+        execute_request["approval_request_id"] = "conditional-approval-1"
+        executed = client.post(
+            "/v1/intents/execute", json=execute_request, headers=maker_headers
+        )
+        assert executed.status_code == 200
+        assert executed.json()["state"] == "CONFIRMED"
+        assert executed.json()["decision"]["outcome"] == "GO"
+        replay = client.post(
+            "/v1/intents/execute", json=execute_request, headers=maker_headers
+        )
+        assert replay.status_code == 200
+        assert replay.json() == executed.json()
+
+        inspected = client.get(
+            "/v1/approvals/conditional-approval-1", headers=checker_headers
+        )
+        assert inspected.status_code == 200
+        assert inspected.json()["status"] == "CONSUMED"
+        approval_history = client.get(
+            "/v1/approvals/conditional-approval-1/history", headers=checker_headers
+        )
+        assert approval_history.status_code == 200
+        assert [
+            event["approval"]["status"] for event in approval_history.json()["events"]
+        ] == ["PENDING", "APPROVED", "CONSUMED"]
+
+        checkpoint = client.get("/v1/audit/checkpoint", headers=checker_headers)
+        assert checkpoint.status_code == 200
+        assert checkpoint.json()["policy_approvals"]["sequence"] == 3
+        assert checkpoint.json()["policy_approvals"]["valid"] is True
+
+    database = tmp_path / "api.sqlite3"
+    with sqlite3.connect(database) as connection:
+        row = connection.execute(
+            "SELECT sequence,record_json FROM policy_approval_history "
+            "WHERE request_id=? ORDER BY sequence DESC LIMIT 1",
+            ("conditional-approval-1",),
+        ).fetchone()
+        corrupted = json.loads(row[1])
+        corrupted["review_reason"] = "tampered after approval"
+        connection.execute(
+            "UPDATE policy_approval_history SET record_json=? WHERE sequence=?",
+            (json.dumps(corrupted, sort_keys=True, separators=(",", ":")), row[0]),
+        )
+    with pytest.raises(LifecycleIntegrityError, match="policy approval history hash chain"):
+        LifecycleStore(database)
+
+
 def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(tmp_path) -> None:
     class RecordingAdapter(ExecutionAdapter):
         def __init__(self):
@@ -1355,6 +1508,11 @@ def test_authenticated_api_evaluates_executes_observes_reconciles_and_verifies(t
         assert checkpoint.json()["reconciliation"]["sequence"] == 1
         assert checkpoint.json()["reconciliation"]["valid"] is True
         assert len(checkpoint.json()["reconciliation"]["head_hash"]) == 64
+        assert checkpoint.json()["policy_approvals"] == {
+            "sequence": 0,
+            "head_hash": "0" * 64,
+            "valid": True,
+        }
 
         evidence = client.get(
             "/v1/evidence/bundle-intent-institutional-asset-transfer", headers=headers

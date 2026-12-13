@@ -12,8 +12,9 @@
       "institutional_ledger_beneficiary": null,
       "institutional_ledger_entry": null
     },
-    "content_sha256": "c5068943a04be8f8192ebe528ef9e96fdd5d0dc6b440c2e74de2fa6a54a9ef01",
+    "content_sha256": "8c37e9889a66adb48f01da7af347ee0fbdbc3d96c1d13689e2f700ea2f803cee",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-resource-action-authority",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -23,6 +24,7 @@
       "reason_codes": [
         "ACTION_NOT_AUTHORIZED"
       ],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": null,
@@ -88,7 +90,7 @@
     ],
     "reconciliation": null,
     "schema_version": "2.0",
-    "signature": "2f095fb927e9efaa7b27d04a333367ffffcb48db36cb197e759b4196fc7fb45eab948cb42448620d0c001b15352aeb9703b23581fc50782c539755832258de00",
+    "signature": "403758e64527616dec4051b79a319e5b5ba643c88eaa091aa382b9fa66a1a35cf7dea993351c8df8468efaae98be8d22059076705c2aa3cb7794cf924d50840f",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

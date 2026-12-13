@@ -3,9 +3,28 @@
     "Decision": {
       "additionalProperties": false,
       "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
         "decision_id": {
           "title": "Decision Id",
           "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/DecisionKind"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
         },
         "evaluated_at": {
           "format": "date-time",
@@ -17,29 +36,32 @@
           "title": "Expires At",
           "type": "string"
         },
-        "intent_id": {
-          "title": "Intent Id",
-          "type": "string"
-        },
-        "outcome": {
-          "$ref": "#/$defs/DecisionKind"
-        },
         "policy_version": {
           "default": "local-reference-v1",
           "title": "Policy Version",
           "type": "string"
         },
-        "reason_codes": {
+        "required_human_actions": {
+          "default": [],
           "items": {
             "type": "string"
           },
-          "title": "Reason Codes",
+          "title": "Required Human Actions",
           "type": "array"
         },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
+        "approval_condition": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approval Condition"
         }
       },
       "required": [
@@ -66,45 +88,25 @@
     "ExecutionReceipt": {
       "additionalProperties": false,
       "properties": {
-        "amount": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Amount"
-        },
-        "asset": {
-          "title": "Asset",
-          "type": "string"
-        },
-        "beneficiary": {
-          "title": "Beneficiary",
+        "schema_version": {
+          "default": "2.0",
+          "title": "Schema Version",
           "type": "string"
         },
         "execution_id": {
           "title": "Execution Id",
           "type": "string"
         },
-        "idempotency_key": {
-          "title": "Idempotency Key",
-          "type": "string"
-        },
         "intent_id": {
           "title": "Intent Id",
           "type": "string"
         },
-        "network_finality": {
-          "title": "Network Finality",
-          "type": "boolean"
-        },
-        "observed_at": {
-          "format": "date-time",
-          "title": "Observed At",
+        "idempotency_key": {
+          "title": "Idempotency Key",
           "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExecutionStatus"
         },
         "provider_status": {
           "anyOf": [
@@ -119,13 +121,33 @@
           "default": null,
           "title": "Provider Status"
         },
-        "schema_version": {
-          "default": "2.0",
-          "title": "Schema Version",
+        "beneficiary": {
+          "title": "Beneficiary",
           "type": "string"
         },
-        "status": {
-          "$ref": "#/$defs/ExecutionStatus"
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
+        },
+        "network_finality": {
+          "title": "Network Finality",
+          "type": "boolean"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
         }
       },
       "required": [
@@ -158,73 +180,9 @@
     "Intent": {
       "additionalProperties": false,
       "properties": {
-        "action": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Action",
-          "type": "string"
-        },
-        "amount": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Amount"
-        },
-        "asset": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Asset",
-          "type": "string"
-        },
-        "beneficiary": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Beneficiary",
-          "type": "string"
-        },
-        "correlation_id": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Correlation Id",
-          "type": "string"
-        },
-        "created_at": {
-          "format": "date-time",
-          "title": "Created At",
-          "type": "string"
-        },
-        "domain": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Domain",
-          "type": "string"
-        },
-        "evidence_refs": {
-          "default": [],
-          "items": {
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 128,
-          "title": "Evidence Refs",
-          "type": "array"
-        },
-        "expires_at": {
-          "format": "date-time",
-          "title": "Expires At",
-          "type": "string"
-        },
-        "initiator": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Initiator",
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
           "type": "string"
         },
         "intent_id": {
@@ -239,22 +197,86 @@
           "title": "Intent Type",
           "type": "string"
         },
+        "initiator": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Initiator",
+          "type": "string"
+        },
+        "beneficiary": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Beneficiary",
+          "type": "string"
+        },
         "resource_id": {
           "maxLength": 256,
           "minLength": 1,
           "title": "Resource Id",
           "type": "string"
         },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
+        "action": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Action",
           "type": "string"
+        },
+        "asset": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Asset",
+          "type": "string"
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Amount"
         },
         "unit": {
           "maxLength": 256,
           "minLength": 1,
           "title": "Unit",
           "type": "string"
+        },
+        "domain": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "correlation_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Correlation Id",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Evidence Refs",
+          "type": "array"
         }
       },
       "required": [
@@ -278,6 +300,27 @@
     "Mandate": {
       "additionalProperties": false,
       "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "mandate_id": {
+          "title": "Mandate Id",
+          "type": "string"
+        },
+        "subject": {
+          "title": "Subject",
+          "type": "string"
+        },
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Resources",
+          "type": "array",
+          "uniqueItems": true
+        },
         "actions": {
           "items": {
             "type": "string"
@@ -302,16 +345,17 @@
           "type": "array",
           "uniqueItems": true
         },
-        "delegation_depth": {
-          "default": 0,
-          "maximum": 8,
-          "minimum": 0,
-          "title": "Delegation Depth",
-          "type": "integer"
-        },
-        "mandate_id": {
-          "title": "Mandate Id",
-          "type": "string"
+        "max_transaction": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Max Transaction"
         },
         "max_exposure": {
           "anyOf": [
@@ -325,17 +369,27 @@
           ],
           "title": "Max Exposure"
         },
-        "max_transaction": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Max Transaction"
+        "valid_from": {
+          "format": "date-time",
+          "title": "Valid From",
+          "type": "string"
+        },
+        "valid_until": {
+          "format": "date-time",
+          "title": "Valid Until",
+          "type": "string"
+        },
+        "revoked": {
+          "default": false,
+          "title": "Revoked",
+          "type": "boolean"
+        },
+        "delegation_depth": {
+          "default": 0,
+          "maximum": 8,
+          "minimum": 0,
+          "title": "Delegation Depth",
+          "type": "integer"
         },
         "parent_mandate_id": {
           "anyOf": [
@@ -348,38 +402,6 @@
           ],
           "default": null,
           "title": "Parent Mandate Id"
-        },
-        "resources": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Resources",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "revoked": {
-          "default": false,
-          "title": "Revoked",
-          "type": "boolean"
-        },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
-        },
-        "subject": {
-          "title": "Subject",
-          "type": "string"
-        },
-        "valid_from": {
-          "format": "date-time",
-          "title": "Valid From",
-          "type": "string"
-        },
-        "valid_until": {
-          "format": "date-time",
-          "title": "Valid Until",
-          "type": "string"
         }
       },
       "required": [
@@ -400,29 +422,14 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
-        "fresh": {
-          "default": true,
-          "title": "Fresh",
-          "type": "boolean"
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
         },
         "observation_id": {
           "minLength": 1,
           "title": "Observation Id",
-          "type": "string"
-        },
-        "observed_at": {
-          "format": "date-time",
-          "title": "Observed At",
-          "type": "string"
-        },
-        "provenance": {
-          "minLength": 1,
-          "title": "Provenance",
-          "type": "string"
-        },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
           "type": "string"
         },
         "source": {
@@ -430,14 +437,29 @@
           "title": "Source",
           "type": "string"
         },
+        "subject": {
+          "minLength": 1,
+          "title": "Subject",
+          "type": "string"
+        },
         "status": {
           "minLength": 1,
           "title": "Status",
           "type": "string"
         },
-        "subject": {
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "fresh": {
+          "default": true,
+          "title": "Fresh",
+          "type": "boolean"
+        },
+        "provenance": {
           "minLength": 1,
-          "title": "Subject",
+          "title": "Provenance",
           "type": "string"
         }
       },
@@ -455,18 +477,45 @@
     "Reconciliation": {
       "additionalProperties": false,
       "properties": {
-        "evaluated_at": {
-          "format": "date-time",
-          "title": "Evaluated At",
+        "schema_version": {
+          "default": "2.0",
+          "title": "Schema Version",
           "type": "string"
+        },
+        "reconciliation_id": {
+          "title": "Reconciliation Id",
+          "type": "string"
+        },
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "reason_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reason Codes",
+          "type": "array"
+        },
+        "network_finality": {
+          "title": "Network Finality",
+          "type": "boolean"
         },
         "institutional_settlement": {
           "title": "Institutional Settlement",
           "type": "boolean"
         },
-        "intent_id": {
-          "title": "Intent Id",
+        "evaluated_at": {
+          "format": "date-time",
+          "title": "Evaluated At",
           "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/ReconciliationRules"
         },
         "ledger_entry_id": {
           "anyOf": [
@@ -491,33 +540,6 @@
           ],
           "default": null,
           "title": "Ledger Source"
-        },
-        "network_finality": {
-          "title": "Network Finality",
-          "type": "boolean"
-        },
-        "reason_codes": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Reason Codes",
-          "type": "array"
-        },
-        "reconciliation_id": {
-          "title": "Reconciliation Id",
-          "type": "string"
-        },
-        "rules": {
-          "$ref": "#/$defs/ReconciliationRules"
-        },
-        "schema_version": {
-          "default": "2.0",
-          "title": "Schema Version",
-          "type": "string"
-        },
-        "status": {
-          "title": "Status",
-          "type": "string"
         }
       },
       "required": [
@@ -536,6 +558,17 @@
       "additionalProperties": false,
       "description": "Versioned decision policy for matching external execution and ledger facts.",
       "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "rules_id": {
+          "default": "strict-ledger-settlement",
+          "minLength": 1,
+          "title": "Rules Id",
+          "type": "string"
+        },
         "accepted_ledger_statuses": {
           "default": [
             "SETTLED"
@@ -560,11 +593,10 @@
           "default": "0",
           "title": "Amount Tolerance"
         },
-        "max_clock_skew_seconds": {
-          "default": 30,
-          "minimum": 0,
-          "title": "Max Clock Skew Seconds",
-          "type": "integer"
+        "require_finality": {
+          "default": true,
+          "title": "Require Finality",
+          "type": "boolean"
         },
         "max_ledger_age_seconds": {
           "default": 300,
@@ -578,27 +610,17 @@
           "title": "Max Observation Age Seconds",
           "type": "integer"
         },
+        "max_clock_skew_seconds": {
+          "default": 30,
+          "minimum": 0,
+          "title": "Max Clock Skew Seconds",
+          "type": "integer"
+        },
         "minimum_observation_sources": {
           "default": 1,
           "minimum": 1,
           "title": "Minimum Observation Sources",
           "type": "integer"
-        },
-        "require_finality": {
-          "default": true,
-          "title": "Require Finality",
-          "type": "boolean"
-        },
-        "rules_id": {
-          "default": "strict-ledger-settlement",
-          "minLength": 1,
-          "title": "Rules Id",
-          "type": "string"
-        },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
-          "type": "string"
         }
       },
       "title": "ReconciliationRules",
@@ -607,6 +629,11 @@
     "SignatureEnvelope": {
       "additionalProperties": false,
       "properties": {
+        "schema_version": {
+          "default": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
         "algorithm": {
           "const": "ed25519",
           "title": "Algorithm",
@@ -614,11 +641,6 @@
         },
         "public_key": {
           "title": "Public Key",
-          "type": "string"
-        },
-        "schema_version": {
-          "default": "1.0",
-          "title": "Schema Version",
           "type": "string"
         },
         "signature": {
@@ -637,18 +659,27 @@
   },
   "additionalProperties": false,
   "properties": {
+    "schema_version": {
+      "default": "2.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
     "bundle_id": {
       "title": "Bundle Id",
       "type": "string"
     },
-    "claims": {
-      "additionalProperties": true,
-      "title": "Claims",
-      "type": "object"
+    "intent": {
+      "$ref": "#/$defs/Intent"
     },
-    "content_sha256": {
-      "title": "Content Sha256",
+    "mandate_id": {
+      "title": "Mandate Id",
       "type": "string"
+    },
+    "mandate_snapshot": {
+      "$ref": "#/$defs/Mandate"
+    },
+    "mandate_signature": {
+      "$ref": "#/$defs/SignatureEnvelope"
     },
     "decision": {
       "$ref": "#/$defs/Decision"
@@ -663,19 +694,6 @@
         }
       ],
       "default": null
-    },
-    "intent": {
-      "$ref": "#/$defs/Intent"
-    },
-    "mandate_id": {
-      "title": "Mandate Id",
-      "type": "string"
-    },
-    "mandate_signature": {
-      "$ref": "#/$defs/SignatureEnvelope"
-    },
-    "mandate_snapshot": {
-      "$ref": "#/$defs/Mandate"
     },
     "observations": {
       "default": [],
@@ -696,13 +714,13 @@
       ],
       "default": null
     },
-    "schema_version": {
-      "default": "2.0",
-      "title": "Schema Version",
-      "type": "string"
+    "claims": {
+      "additionalProperties": true,
+      "title": "Claims",
+      "type": "object"
     },
-    "signature": {
-      "title": "Signature",
+    "content_sha256": {
+      "title": "Content Sha256",
       "type": "string"
     },
     "signature_algorithm": {
@@ -712,6 +730,10 @@
     },
     "signer_public_key": {
       "title": "Signer Public Key",
+      "type": "string"
+    },
+    "signature": {
+      "title": "Signature",
       "type": "string"
     }
   },

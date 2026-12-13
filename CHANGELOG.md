@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-12-13
+
+- Added trusted-snapshot conditional decisions with independent maker-checker request and review scopes, intent/decision/condition binding, expiry, and one-time approval consumption with execution reservation.
+- Added an append-only hash-chained policy approval history, per-request history API, audit checkpoint coverage, and backup/restore/read-only verification support.
+- Regenerated signed scenario evidence for the extended decision contract and synchronized the static workspace fixtures.
+- Preserved the reference boundary: configured principal IDs are not verified human identities, and no live provider integration or production deployment is implied.
+
 ## 0.2.1 — 2026-12-12
 
 - Require fresh, source-attributed observations for both the intent resource and execution domain before the gateway can return `GO` when provider observations are configured. Missing either subject now causes `ABSTAIN`.

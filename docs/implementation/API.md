@@ -162,6 +162,9 @@ receive explicit scopes, checked on every route:
 | `settlement:record:request` | `POST /v1/intents/{intent_id}/recovery-requests/settlement` |
 | `recovery:read` | `GET /v1/recovery-requests/{request_id}` |
 | `recovery:review` | `POST /v1/recovery-requests/{request_id}/review` |
+| `approval:request` | `POST /v1/intents/{intent_id}/approvals` |
+| `approval:read` | `GET /v1/approvals/{request_id}`, `GET /v1/approvals/{request_id}/history` |
+| `approval:review` | `POST /v1/approvals/{request_id}/review` |
 | `execution:resolve:breakglass` | `POST /v1/intents/{intent_id}/resolve-execution` |
 | `settlement:record:breakglass` | `POST /v1/intents/{intent_id}/record-settlement` |
 | `reconcile` | `POST /v1/reconciliations` |
@@ -186,13 +189,43 @@ is available at `/docs` and `/openapi.json`.
 
 `GET /v1/audit/checkpoint` requires the dedicated `audit:anchor` scope. It
 returns the authenticated tenant, requesting principal, capture time, sequence
-and current head hash for both the lifecycle and reconciliation chains. Both
-chains are verified against a consistent SQLite read snapshot before a
-checkpoint is returned; integrity failure returns `503`. An independent
-institutional job should retain each checkpoint outside the API host and
-database, then supply those head hashes to `verify-state` during backup checks
-and restore drills. The endpoint exposes no lifecycle or reconciliation
-records, and does not itself store or sign an external anchor.
+and current head hash for the lifecycle, reconciliation, and conditional policy
+approval chains. All chains are verified against a consistent SQLite read
+snapshot before a checkpoint is returned; integrity failure returns `503`. An
+independent institutional job should retain each checkpoint outside the API
+host and database, then supply those head hashes to `verify-state` during backup
+checks and restore drills. The endpoint exposes no underlying records and does
+not itself store or sign an external anchor.
+
+## Conditional policy approvals
+
+An institution-owned `operational_snapshot_provider` may set
+`OperationalSnapshot.approval_requirement` to a stable condition code. When
+all ordinary policy checks pass, evaluation returns `CONDITIONAL` with that
+condition and the `INDEPENDENT_APPROVAL` human action. Caller request fields
+cannot set or remove this requirement. The reference request-supplied snapshot
+does not create conditional decisions.
+
+After evaluation, a maker holding `approval:request` posts a request ID, the
+conditional decision ID, and a reason to `/v1/intents/{intent_id}/approvals`.
+A separate configured principal holding `approval:review` approves or rejects
+it at `/v1/approvals/{request_id}/review`; review by the maker is rejected.
+Approvals bind to the canonical intent digest, decision, condition, and decision
+expiry. Evaluation changes stale open approvals. Execution re-evaluates policy
+against the current trusted snapshot; only an approved matching condition is
+accepted, and the approval is marked consumed in the same SQLite transaction
+that creates the execution reservation. A request without an approved record
+remains at `AWAITING_APPROVAL` and is not submitted to the adapter.
+
+Approval requests and state changes are retained in a separate SHA-256 chain
+inside the tenant database. `GET /v1/approvals/{request_id}/history` returns a
+bounded page of approval states with sequence and hash links. The audit
+checkpoint, backup and read-only state verifier include the chain. This detects record edits and broken links; an
+external checkpoint is still required to detect tail truncation. Credential IDs
+provide maker-checker separation only if the institution provisions them for
+distinct people; they are not proof of human identity or an approval policy
+engine. This workflow does not replace institutional governance or production
+identity controls.
 
 `GET /metrics` requires `operations:read` and emits Prometheus text-format
 request counters, route-template latency histograms, status codes and the

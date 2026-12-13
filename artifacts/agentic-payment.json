@@ -57,8 +57,9 @@
       "institutional_ledger_beneficiary": null,
       "institutional_ledger_entry": null
     },
-    "content_sha256": "406997b20e388eaf8f2b6f72bdef2fcab6451363f6c4de7caa7f5731770b677a",
+    "content_sha256": "a094f48078d6b880098613fc1402db569d2a684aba2c318d1a2e434712ea7bbf",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-agentic-payment",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -68,6 +69,7 @@
       "reason_codes": [
         "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED"
       ],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": null,
@@ -133,7 +135,7 @@
     ],
     "reconciliation": null,
     "schema_version": "2.0",
-    "signature": "5bb6ce565ec8f7f29795af807f90547f49aa7838ca8c0d8d082f4ebd69877f0a7414acf5a8edf79cf3f2d990aa39ac3b3f2d4e9b9363cf677645915888e9ed02",
+    "signature": "d4a07fc80ad7077a1a0fcdc29ae7293fb6ffe1e5cfcccc75c1c1a51838c1a1b76a47ed456cbd064c60e0a01fc5eacb18eb0701555f572346d68721f13dc0200b",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },

@@ -111,8 +111,10 @@ def validate_checkpoint(value: Any) -> dict[str, Any]:
         raise CheckpointError("checkpoint capture time is invalid") from error
     if captured_at.tzinfo is None or captured_at.utcoffset() is None:
         raise CheckpointError("checkpoint capture time must include a timezone")
-    for chain_name in ("lifecycle", "reconciliation"):
+    for chain_name in ("lifecycle", "reconciliation", "policy_approvals"):
         chain = value.get(chain_name)
+        if chain is None and chain_name == "policy_approvals":
+            continue
         if not isinstance(chain, dict):
             raise CheckpointError(f"checkpoint {chain_name} head is missing")
         sequence = chain.get("sequence")
@@ -183,8 +185,10 @@ def _entry_hash(
 
 def _validate_progress(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     changed = False
-    for name in ("lifecycle", "reconciliation"):
-        old_chain, new_chain = previous[name], current[name]
+    empty = {"sequence": 0, "head_hash": ZERO_HASH}
+    for name in ("lifecycle", "reconciliation", "policy_approvals"):
+        old_chain = previous.get(name, empty)
+        new_chain = current.get(name, empty)
         if new_chain["sequence"] < old_chain["sequence"]:
             raise CheckpointError(f"{name} checkpoint sequence regressed")
         if (

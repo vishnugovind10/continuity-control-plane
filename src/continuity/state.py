@@ -27,6 +27,8 @@ from continuity.models import (
     ExecutionStatus,
     Intent,
     Observation,
+    PolicyApproval,
+    PolicyApprovalStatus,
     ReconciliationRecord,
     RecoveryEvidenceVerification,
     RecoveryKind,
@@ -110,6 +112,94 @@ class LifecycleStore:
             ensure_ascii=False,
         ).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()
+
+    @staticmethod
+    def _policy_approval_digest(sequence: int, previous_hash: str, record_json: str) -> str:
+        payload = json.dumps(
+            {"sequence": sequence, "previous_hash": previous_hash, "record_json": record_json},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    @classmethod
+    def _verify_policy_approval_hashes(cls, connection: sqlite3.Connection) -> bool:
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy_approval_history'"
+        ).fetchone()
+        if table is None:
+            legacy = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy_approvals'"
+            ).fetchone()
+            return legacy is None
+        previous_hash = "0" * 64
+        rows = connection.execute(
+            "SELECT sequence,record_json,previous_hash,record_hash "
+            "FROM policy_approval_history ORDER BY sequence"
+        )
+        for expected_sequence, row in enumerate(rows, start=1):
+            sequence = int(row["sequence"])
+            if sequence != expected_sequence or row["previous_hash"] != previous_hash:
+                return False
+            expected_hash = cls._policy_approval_digest(
+                sequence, previous_hash, row["record_json"]
+            )
+            if row["record_hash"] != expected_hash:
+                return False
+            previous_hash = expected_hash
+        return True
+
+    @staticmethod
+    def _policy_approval_head(connection: sqlite3.Connection) -> tuple[int, str]:
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy_approval_history'"
+        ).fetchone()
+        if table is None:
+            return 0, "0" * 64
+        row = connection.execute(
+            "SELECT sequence,record_hash FROM policy_approval_history "
+            "ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        return (int(row["sequence"]), row["record_hash"]) if row else (0, "0" * 64)
+
+    @classmethod
+    def _append_policy_approval_history(
+        cls, connection: sqlite3.Connection, approval: PolicyApproval
+    ) -> None:
+        head = connection.execute(
+            "SELECT record_hash FROM policy_approval_history ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        previous_hash = head["record_hash"] if head else "0" * 64
+        encoded = approval.model_dump_json()
+        cursor = connection.execute(
+            "INSERT INTO policy_approval_history(request_id,record_json,previous_hash) "
+            "VALUES(?,?,?)",
+            (approval.request_id, encoded, previous_hash),
+        )
+        sequence = int(cursor.lastrowid)
+        record_hash = cls._policy_approval_digest(sequence, previous_hash, encoded)
+        connection.execute(
+            "UPDATE policy_approval_history SET record_hash=? WHERE sequence=?",
+            (record_hash, sequence),
+        )
+
+    @classmethod
+    def _save_policy_approval(
+        cls, connection: sqlite3.Connection, approval: PolicyApproval
+    ) -> None:
+        connection.execute(
+            "INSERT INTO policy_approvals(request_id,intent_id,status,record_json) "
+            "VALUES(?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET "
+            "status=excluded.status,record_json=excluded.record_json",
+            (
+                approval.request_id,
+                approval.intent_id,
+                approval.status.value,
+                approval.model_dump_json(),
+            ),
+        )
+        cls._append_policy_approval_history(connection, approval)
 
     @classmethod
     def _migrate_reconciliation_hashes(cls, connection: sqlite3.Connection) -> None:
@@ -261,11 +351,12 @@ class LifecycleStore:
 
     @_serialized
     def audit_checkpoint(self) -> dict[str, object]:
-        """Return a consistent, verified snapshot of both externally anchorable chain heads."""
+        """Return a consistent, verified snapshot of externally anchorable chain heads."""
         with closing(self._connect()) as connection:
             connection.execute("BEGIN")
             lifecycle_valid = self._verify_event_hashes(connection)
             reconciliation_valid = self._verify_reconciliation_hashes(connection)
+            approvals_valid = self._verify_policy_approval_hashes(connection)
             lifecycle = connection.execute(
                 "SELECT sequence,event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
@@ -273,6 +364,7 @@ class LifecycleStore:
                 "SELECT sequence,record_hash FROM reconciliation_history "
                 "ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
+            approval_sequence, approval_hash = self._policy_approval_head(connection)
             connection.execute("COMMIT")
         return {
             "lifecycle": {
@@ -284,6 +376,11 @@ class LifecycleStore:
                 "sequence": int(reconciliation["sequence"]) if reconciliation else 0,
                 "head_hash": reconciliation["record_hash"] if reconciliation else "0" * 64,
                 "valid": reconciliation_valid,
+            },
+            "policy_approvals": {
+                "sequence": approval_sequence,
+                "head_hash": approval_hash,
+                "valid": approvals_valid,
             },
         }
 
@@ -358,6 +455,20 @@ class LifecycleStore:
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS one_pending_recovery_per_kind "
                 "ON recovery_requests(intent_id,kind) WHERE status='PENDING'"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS policy_approvals ("
+                "request_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, status TEXT NOT NULL, "
+                "record_json TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS one_open_policy_approval_per_intent "
+                "ON policy_approvals(intent_id) WHERE status IN ('PENDING','APPROVED')"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS policy_approval_history ("
+                "sequence INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, "
+                "record_json TEXT NOT NULL, previous_hash TEXT NOT NULL, record_hash TEXT)"
             )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS decision_snapshots ("
@@ -460,6 +571,8 @@ class LifecycleStore:
                 self._migrate_reconciliation_hashes(connection)
             elif not self._verify_reconciliation_hashes(connection):
                 raise LifecycleIntegrityError("reconciliation history hash chain is invalid")
+            if not self._verify_policy_approval_hashes(connection):
+                raise LifecycleIntegrityError("policy approval history hash chain is invalid")
 
     @staticmethod
     def _save_crypto_migration_request(
@@ -1290,6 +1403,9 @@ class LifecycleStore:
         claim_generation: int,
         current_exposure: Decimal = Decimal("0"),
         institutional_limit: Decimal | None = None,
+        approval_request_id: str | None = None,
+        approved_condition: str | None = None,
+        approval_decision_id: str | None = None,
     ) -> bool:
         """Reserve local capacity and append its lifecycle transition atomically."""
         if not idempotency_key.strip():
@@ -1360,6 +1476,34 @@ class LifecycleStore:
                         expires_at.isoformat(),
                     ),
                 )
+            if approval_request_id is not None:
+                approval_row = connection.execute(
+                    "SELECT record_json FROM policy_approvals WHERE request_id=?",
+                    (approval_request_id,),
+                ).fetchone()
+                approval = (
+                    PolicyApproval.model_validate_json(approval_row["record_json"])
+                    if approval_row
+                    else None
+                )
+                if (
+                    approval is None
+                    or approval.status != PolicyApprovalStatus.APPROVED
+                    or approval.intent_id != intent.intent_id
+                    or approval.intent_sha256 != intent_digest(intent)
+                    or approval.condition != approved_condition
+                    or approval.decision_id != approval_decision_id
+                    or approval.expires_at <= now
+                ):
+                    connection.execute("ROLLBACK")
+                    raise LifecycleConflict("POLICY_APPROVAL_INVALID_OR_EXPIRED")
+                consumed = approval.model_copy(
+                    update={
+                        "status": PolicyApprovalStatus.CONSUMED,
+                        "consumed_at": now,
+                    }
+                )
+                self._save_policy_approval(connection, consumed)
             self._append_in_transaction(connection, event)
             connection.execute("COMMIT")
             return True
@@ -1898,14 +2042,46 @@ class LifecycleStore:
             return True
 
     @_serialized
+    def api_intent_digest(self, intent_id: str) -> str | None:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT intent_digest FROM api_intent_bindings WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+        return row["intent_digest"] if row else None
+
+    @_serialized
     def save_decision(self, decision: Decision) -> None:
         """Persist the latest API evaluation snapshot for an intent."""
         with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 "INSERT INTO decision_snapshots(intent_id,decision_json) VALUES(?,?) "
                 "ON CONFLICT(intent_id) DO UPDATE SET decision_json=excluded.decision_json",
                 (decision.intent_id, decision.model_dump_json()),
             )
+            approvals = connection.execute(
+                "SELECT record_json FROM policy_approvals WHERE intent_id=? "
+                "AND status IN ('PENDING','APPROVED')",
+                (decision.intent_id,),
+            ).fetchall()
+            for row in approvals:
+                approval = PolicyApproval.model_validate_json(row["record_json"])
+                if (
+                    decision.outcome.value == "CONDITIONAL"
+                    and decision.decision_id == approval.decision_id
+                    and decision.approval_condition == approval.condition
+                    and decision.expires_at == approval.expires_at
+                ):
+                    continue
+                stale = approval.model_copy(
+                    update={
+                        "status": PolicyApprovalStatus.STALE,
+                        "review_reason": "Policy decision changed before approval was consumed",
+                    }
+                )
+                self._save_policy_approval(connection, stale)
+            connection.execute("COMMIT")
 
     @_serialized
     def decision(self, intent_id: str) -> Decision | None:
@@ -1914,6 +2090,176 @@ class LifecycleStore:
                 "SELECT decision_json FROM decision_snapshots WHERE intent_id=?", (intent_id,)
             ).fetchone()
         return Decision.model_validate_json(row["decision_json"]) if row else None
+
+    @_serialized
+    def submit_policy_approval(self, request: PolicyApproval) -> tuple[PolicyApproval, bool]:
+        """Create a maker request bound to the current conditional decision and intent."""
+        if request.status != PolicyApprovalStatus.PENDING:
+            raise ValueError("new policy approvals must be pending")
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    "SELECT record_json FROM policy_approvals WHERE request_id=?",
+                    (request.request_id,),
+                ).fetchone()
+                if existing:
+                    saved = PolicyApproval.model_validate_json(existing["record_json"])
+                    if saved.model_copy(
+                        update={
+                            "status": PolicyApprovalStatus.PENDING,
+                            "requested_at": request.requested_at,
+                        }
+                    ) == request:
+                        connection.execute("COMMIT")
+                        return saved, False
+                    raise LifecycleConflict("POLICY_APPROVAL_ID_CONFLICT")
+                decision_row = connection.execute(
+                    "SELECT decision_json FROM decision_snapshots WHERE intent_id=?",
+                    (request.intent_id,),
+                ).fetchone()
+                binding = connection.execute(
+                    "SELECT intent_digest FROM api_intent_bindings WHERE intent_id=?",
+                    (request.intent_id,),
+                ).fetchone()
+                decision = (
+                    Decision.model_validate_json(decision_row["decision_json"])
+                    if decision_row
+                    else None
+                )
+                if (
+                    decision is None
+                    or decision.outcome.value != "CONDITIONAL"
+                    or decision.decision_id != request.decision_id
+                    or request.condition != decision.approval_condition
+                    or decision.expires_at != request.expires_at
+                    or request.expires_at <= request.requested_at
+                    or binding is None
+                    or binding["intent_digest"] != request.intent_sha256
+                ):
+                    raise LifecycleConflict("POLICY_APPROVAL_DECISION_STALE")
+                self._save_policy_approval(connection, request)
+            except sqlite3.IntegrityError as error:
+                connection.execute("ROLLBACK")
+                raise LifecycleConflict("POLICY_APPROVAL_ALREADY_OPEN") from error
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+        return request, True
+
+    @_serialized
+    def policy_approval(self, request_id: str) -> PolicyApproval | None:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT record_json FROM policy_approvals WHERE request_id=?", (request_id,)
+            ).fetchone()
+        return PolicyApproval.model_validate_json(row["record_json"]) if row else None
+
+    @_serialized
+    def policy_approval_chain_head(self) -> str:
+        with closing(self._connect()) as connection:
+            return self._policy_approval_head(connection)[1]
+
+    @_serialized
+    def policy_approval_history(
+        self, request_id: str, *, after_sequence: int = 0, limit: int = 50
+    ) -> tuple[tuple[int, PolicyApproval, str, str], ...]:
+        """Return a bounded, verifiable history page for one approval request."""
+        if after_sequence < 0 or not 1 <= limit <= 100:
+            raise ValueError("policy approval history cursor or limit is invalid")
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT sequence,record_json,previous_hash,record_hash "
+                "FROM policy_approval_history WHERE request_id=? AND sequence>? "
+                "ORDER BY sequence LIMIT ?",
+                (request_id, after_sequence, limit + 1),
+            ).fetchall()
+        return tuple(
+            (
+                int(row["sequence"]),
+                PolicyApproval.model_validate_json(row["record_json"]),
+                row["previous_hash"],
+                row["record_hash"],
+            )
+            for row in rows
+        )
+
+    @_serialized
+    def verify_policy_approval_integrity(self, expected_head_hash: str | None = None) -> bool:
+        with closing(self._connect()) as connection:
+            if not self._verify_policy_approval_hashes(connection):
+                return False
+            actual_head = self._policy_approval_head(connection)[1]
+        return expected_head_hash is None or actual_head == expected_head_hash
+
+    @_serialized
+    def review_policy_approval(
+        self,
+        request_id: str,
+        *,
+        reviewer: str,
+        approved: bool,
+        reason: str,
+        reviewed_at: datetime,
+    ) -> PolicyApproval:
+        """Review a policy gate request; maker and checker must be distinct actors."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT record_json FROM policy_approvals WHERE request_id=?", (request_id,)
+                ).fetchone()
+                if not row:
+                    raise LifecycleConflict("POLICY_APPROVAL_NOT_FOUND")
+                request = PolicyApproval.model_validate_json(row["record_json"])
+                if request.status != PolicyApprovalStatus.PENDING:
+                    raise LifecycleConflict("POLICY_APPROVAL_ALREADY_REVIEWED")
+                if reviewer == request.requested_by:
+                    raise LifecycleConflict("POLICY_APPROVAL_SELF_REVIEW_FORBIDDEN")
+                decision_row = connection.execute(
+                    "SELECT decision_json FROM decision_snapshots WHERE intent_id=?",
+                    (request.intent_id,),
+                ).fetchone()
+                decision = (
+                    Decision.model_validate_json(decision_row["decision_json"])
+                    if decision_row
+                    else None
+                )
+                if (
+                    request.expires_at <= reviewed_at
+                    or decision is None
+                    or decision.decision_id != request.decision_id
+                    or decision.outcome.value != "CONDITIONAL"
+                    or request.condition != decision.approval_condition
+                ):
+                    reviewed = request.model_copy(
+                        update={
+                            "status": PolicyApprovalStatus.STALE,
+                            "reviewed_by": reviewer,
+                            "reviewed_at": reviewed_at,
+                            "review_reason": "Decision changed or expired before review",
+                        }
+                    )
+                else:
+                    reviewed = request.model_copy(
+                        update={
+                            "status": (
+                                PolicyApprovalStatus.APPROVED
+                                if approved
+                                else PolicyApprovalStatus.REJECTED
+                            ),
+                            "reviewed_by": reviewer,
+                            "reviewed_at": reviewed_at,
+                            "review_reason": reason,
+                        }
+                    )
+                self._save_policy_approval(connection, reviewed)
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+        return reviewed
 
     @_serialized
     def append_reconciliation(
@@ -2098,10 +2444,12 @@ def _inspect_state_connection(
     *,
     expected_lifecycle_head_hash: str | None = None,
     expected_reconciliation_head_hash: str | None = None,
+    expected_policy_approval_head_hash: str | None = None,
 ) -> dict[str, object]:
     integrity = [row[0] for row in connection.execute("PRAGMA integrity_check")]
     lifecycle_valid = LifecycleStore._verify_event_hashes(connection)
     reconciliation_valid = LifecycleStore._verify_reconciliation_hashes(connection)
+    policy_approvals_valid = LifecycleStore._verify_policy_approval_hashes(connection)
     lifecycle_row = connection.execute(
         "SELECT event_hash FROM lifecycle_events ORDER BY sequence DESC LIMIT 1"
     ).fetchone()
@@ -2110,14 +2458,20 @@ def _inspect_state_connection(
     ).fetchone()
     lifecycle_head = lifecycle_row[0] if lifecycle_row else "0" * 64
     reconciliation_head = reconciliation_row[0] if reconciliation_row else "0" * 64
+    policy_approvals_head = LifecycleStore._policy_approval_head(connection)[1]
     valid = (
         integrity == ["ok"]
         and lifecycle_valid
         and reconciliation_valid
+        and policy_approvals_valid
         and (expected_lifecycle_head_hash is None or lifecycle_head == expected_lifecycle_head_hash)
         and (
             expected_reconciliation_head_hash is None
             or reconciliation_head == expected_reconciliation_head_hash
+        )
+        and (
+            expected_policy_approval_head_hash is None
+            or policy_approvals_head == expected_policy_approval_head_hash
         )
     )
     return {
@@ -2125,8 +2479,10 @@ def _inspect_state_connection(
         "integrity_check": integrity,
         "lifecycle_chain_valid": lifecycle_valid,
         "reconciliation_chain_valid": reconciliation_valid,
+        "policy_approval_chain_valid": policy_approvals_valid,
         "lifecycle_head_hash": lifecycle_head,
         "reconciliation_head_hash": reconciliation_head,
+        "policy_approval_head_hash": policy_approvals_head,
     }
 
 
@@ -2135,6 +2491,7 @@ def inspect_state_database(
     *,
     expected_lifecycle_head_hash: str | None = None,
     expected_reconciliation_head_hash: str | None = None,
+    expected_policy_approval_head_hash: str | None = None,
 ) -> dict[str, object]:
     """Inspect a database read-only without applying migrations."""
     path = Path(database).resolve(strict=True)
@@ -2145,6 +2502,7 @@ def inspect_state_database(
             connection,
             expected_lifecycle_head_hash=expected_lifecycle_head_hash,
             expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+            expected_policy_approval_head_hash=expected_policy_approval_head_hash,
         )
 
 
@@ -2154,6 +2512,7 @@ def copy_state_database(
     *,
     expected_lifecycle_head_hash: str | None = None,
     expected_reconciliation_head_hash: str | None = None,
+    expected_policy_approval_head_hash: str | None = None,
 ) -> dict[str, str]:
     """Copy a database through SQLite backup, checking integrity and optional anchors."""
     source_path = Path(source).resolve(strict=True)
@@ -2175,6 +2534,7 @@ def copy_state_database(
                 target_connection,
                 expected_lifecycle_head_hash=expected_lifecycle_head_hash,
                 expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+                expected_policy_approval_head_hash=expected_policy_approval_head_hash,
             )
             if not integrity["valid"]:
                 if integrity["integrity_check"] != ["ok"]:
@@ -2183,9 +2543,12 @@ def copy_state_database(
                     raise LifecycleIntegrityError("lifecycle event hash chain is invalid")
                 if not integrity["reconciliation_chain_valid"]:
                     raise LifecycleIntegrityError("reconciliation hash chain is invalid")
+                if not integrity["policy_approval_chain_valid"]:
+                    raise LifecycleIntegrityError("policy approval history hash chain is invalid")
                 raise LifecycleIntegrityError("database does not match the expected anchored heads")
             lifecycle_head = str(integrity["lifecycle_head_hash"])
             reconciliation_head = str(integrity["reconciliation_head_hash"])
+            policy_approval_head = str(integrity["policy_approval_head_hash"])
         digest = hashlib.sha256()
         with target_path.open("rb") as copied_file:
             for chunk in iter(lambda: copied_file.read(1024 * 1024), b""):
@@ -2195,6 +2558,7 @@ def copy_state_database(
             "sha256": digest.hexdigest(),
             "lifecycle_head_hash": lifecycle_head,
             "reconciliation_head_hash": reconciliation_head,
+            "policy_approval_head_hash": policy_approval_head,
         }
     except Exception:
         target_path.unlink(missing_ok=True)

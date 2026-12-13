@@ -10,6 +10,8 @@ Implemented: operator-recorded resolution of unknown outcomes without redispatch
 
 Implemented: gateway reservations atomically check institutional exposure headroom against other held reservations sharing the intent's economic unit. This prevents locally concurrent requests from exceeding the configured limit when both read the same exposure snapshot. The source snapshot must exclude these held reservations; the mechanism remains single-database and does not establish multi-region or cross-institution consistency.
 
+Implemented: trusted operational snapshots can impose a conditional policy gate. Separate scoped API routes create and review maker-checker requests bound to the intent digest, conditional decision, condition code, and expiry. Self-review is rejected; execution re-evaluates the condition and consumes approval atomically with reservation. Approval changes have a separate SHA-256 history chain included in API checkpoints, backup verification, and restore checks. Principal IDs are not verified human identities, and the local SQLite store remains a reference boundary.
+
 Implemented: authenticated FastAPI reference boundary with per-token scopes, fail-closed deployment configuration, durable local evaluations/observations, fixture-default execution with opt-in HTTP provider dispatch, inspection, reconciliation and synthetic evidence routes. Provider dispatch supports distinct endpoint credentials per provisioned tenant and includes the bound tenant ID in each provider request; legacy shared endpoint settings remain single-tenant only. See `docs/implementation/API.md`; production identity, tenant isolation and provider-specific live adapters remain deployment work.
 
 Implemented: operator-supplied cryptographic inventory and migration records with freshness, dependency-reference and cycle, evidence, and overdue-target checks; the API persists versioned snapshots with revision conflicts and application-level history attributed to local token IDs. Consequential state transitions use revision-bound, second-credential approval and stale approvals are invalidated when inventory changes. This does not scan systems or validate algorithm strength. See `examples/crypto-inventory.json` and `continuity assess-crypto-inventory`.
@@ -40,11 +42,11 @@ Implemented: the Vercel workspace can connect to an institution-operated API for
 
 Implemented: the API has an opt-in `integrated` deployment profile. It fails readiness unless OIDC, an explicit tenant registry and OIDC client-ID allowlist, trusted operational snapshots, a source-backed ledger, provider execution, and signed recovery evidence with tenant-scoped trust keys are configured. The default `reference` profile continues to support synthetic local fixtures. The integrated profile is a configuration guard, not a production certification or hardened storage boundary.
 
-Implemented: `continuity backup-state` creates a consistent SQLite snapshot, verifies database integrity and both evidence hash chains, and reports the backup digest and chain heads. Tenant database path resolution is shared with the API. Managed replication and externally managed backup retention remain future work.
+Implemented: `continuity backup-state` creates a consistent SQLite snapshot, verifies database integrity and all three evidence hash chains, and reports the backup digest and chain heads. Tenant database path resolution is shared with the API. Managed replication and externally managed backup retention remain future work.
 
-Implemented: `continuity verify-state` checks a backup or restored SQLite file read-only, recomputes both chains, and optionally compares their heads with independently anchored hashes. It does not migrate the file or execute restore/promotion steps.
+Implemented: `continuity verify-state` checks a backup or restored SQLite file read-only, recomputes lifecycle, reconciliation and policy approval chains, and optionally compares their heads with independently anchored hashes. It does not migrate the file or execute restore/promotion steps.
 
-Implemented: authenticated `GET /v1/audit/checkpoint` returns a consistent, verified lifecycle and reconciliation chain checkpoint for the caller's tenant. It requires the dedicated `audit:anchor` scope and exposes only the sequences and hashes needed by an institution-operated external anchoring job. It does not store the anchor or provide an external anchor service.
+Implemented: authenticated `GET /v1/audit/checkpoint` returns a consistent, verified lifecycle, reconciliation and policy approval chain checkpoint for the caller's tenant. It requires the dedicated `audit:anchor` scope and exposes only the sequences and hashes needed by an institution-operated external anchoring job. It does not store the anchor or provide an external anchor service.
 
 Implemented: `continuity anchor-checkpoint` polls that endpoint and appends changed heads to a separate SQLite archive with per-tenant hash chaining, idempotent duplicate handling, regression checks, and an offline verifier. The institution still supplies and protects independently controlled archive storage and schedules the job.
 
@@ -56,7 +58,7 @@ Implemented: `/metrics` exports process-local Prometheus request counters, statu
 
 Implemented: request bodies remain size-bounded, and a configurable per-process concurrency gate now rejects excess work with `503` and `Retry-After` rather than building an unbounded in-process queue. Liveness/readiness probes bypass the gate; ingress rate limiting and cross-worker capacity management remain deployment controls.
 
-Implemented: `continuity restore-state` checks both externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
+Implemented: `continuity restore-state` checks all supplied externally anchored chain heads and copies a backup into a new SQLite path with the online backup API. It refuses to overwrite a file and leaves activation/cutover under operator control. Managed replication and full recovery orchestration remain future work.
 
 ## Next implementation priorities
 

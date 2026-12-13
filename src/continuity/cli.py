@@ -93,6 +93,8 @@ def anchor_checkpoint(
                 "lifecycle_head_hash": checkpoint["lifecycle"]["head_hash"],
                 "reconciliation_sequence": checkpoint["reconciliation"]["sequence"],
                 "reconciliation_head_hash": checkpoint["reconciliation"]["head_hash"],
+                "policy_approval_sequence": checkpoint["policy_approvals"]["sequence"],
+                "policy_approval_head_hash": checkpoint["policy_approvals"]["head_hash"],
             },
             sort_keys=True,
         )
@@ -418,6 +420,32 @@ def verify_reconciliation_log(
         store.close()
 
 
+@app.command("verify-policy-approval-log")
+def verify_policy_approval_log(
+    database: Path = typer.Option(Path("continuity.sqlite3"), "--database"),
+    expected_head_hash: str | None = typer.Option(None, "--expected-head-hash"),
+) -> None:
+    """Verify the maker-checker policy approval history hash chain."""
+    if not database.is_file():
+        typer.echo(json.dumps({"valid": False, "reason": "DATABASE_NOT_FOUND"}))
+        raise typer.Exit(1)
+    if expected_head_hash is not None and not re.fullmatch(r"[0-9a-f]{64}", expected_head_hash):
+        raise typer.BadParameter("expected head hash must be 64 lowercase hexadecimal characters")
+    try:
+        store = LifecycleStore(database)
+    except LifecycleIntegrityError as error:
+        typer.echo(json.dumps({"valid": False, "reason": "HASH_CHAIN_INVALID"}))
+        raise typer.Exit(1) from error
+    try:
+        head = store.policy_approval_chain_head()
+        valid = store.verify_policy_approval_integrity(expected_head_hash)
+        typer.echo(json.dumps({"valid": valid, "head_hash": head}))
+        if not valid:
+            raise typer.Exit(1)
+    finally:
+        store.close()
+
+
 @app.command("backup-state")
 def backup_state(
     output: Path = typer.Option(..., "--output", "-o"),
@@ -446,6 +474,9 @@ def restore_state(
     expected_reconciliation_head_hash: str = typer.Option(
         ..., "--expected-reconciliation-head-hash"
     ),
+    expected_policy_approval_head_hash: str | None = typer.Option(
+        None, "--expected-policy-approval-head-hash"
+    ),
 ) -> None:
     """Restore an anchored backup to a new SQLite database path."""
     if not backup.is_file():
@@ -458,6 +489,7 @@ def restore_state(
             target,
             expected_lifecycle_head_hash=expected_lifecycle_head_hash,
             expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+            expected_policy_approval_head_hash=expected_policy_approval_head_hash,
         )
     except (OSError, ValueError, LifecycleIntegrityError, sqlite3.Error) as error:
         typer.echo(json.dumps({"valid": False, "reason": "RESTORE_FAILED", "detail": str(error)}))
@@ -476,6 +508,9 @@ def verify_state(
     expected_reconciliation_head_hash: str | None = typer.Option(
         None, "--expected-reconciliation-head-hash"
     ),
+    expected_policy_approval_head_hash: str | None = typer.Option(
+        None, "--expected-policy-approval-head-hash"
+    ),
 ) -> None:
     """Verify a SQLite snapshot read-only without migrating or modifying it."""
     source = Path(tenant_database_path(database, tenant_id)) if tenant_id else database
@@ -485,6 +520,7 @@ def verify_state(
     expected_hashes = (
         expected_lifecycle_head_hash,
         expected_reconciliation_head_hash,
+        expected_policy_approval_head_hash,
     )
     if any(
         value is not None and not re.fullmatch(r"[0-9a-f]{64}", value)
@@ -496,6 +532,7 @@ def verify_state(
             source,
             expected_lifecycle_head_hash=expected_lifecycle_head_hash,
             expected_reconciliation_head_hash=expected_reconciliation_head_hash,
+            expected_policy_approval_head_hash=expected_policy_approval_head_hash,
         )
     except (OSError, ValueError, sqlite3.Error) as error:
         typer.echo(json.dumps({"valid": False, "reason": "DATABASE_READ_FAILED"}))

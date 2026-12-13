@@ -21,6 +21,7 @@ from continuity.cli import app
 def _checkpoint(
     *, lifecycle_sequence: int = 0, lifecycle_hash: str = "0" * 64,
     reconciliation_sequence: int = 0, reconciliation_hash: str = "0" * 64,
+    policy_approval_sequence: int = 0, policy_approval_hash: str = "0" * 64,
 ) -> dict[str, object]:
     return {
         "version": "continuity.audit-checkpoint.v1",
@@ -37,6 +38,11 @@ def _checkpoint(
             "head_hash": reconciliation_hash,
             "valid": True,
         },
+        "policy_approvals": {
+            "sequence": policy_approval_sequence,
+            "head_hash": policy_approval_hash,
+            "valid": True,
+        },
     }
 
 
@@ -50,6 +56,8 @@ def test_archive_is_idempotent_and_accepts_chain_advances(tmp_path) -> None:
         lifecycle_hash="a" * 64,
         reconciliation_sequence=1,
         reconciliation_hash="b" * 64,
+        policy_approval_sequence=1,
+        policy_approval_hash="c" * 64,
     )
     assert archive_checkpoint(archive, next_checkpoint) is True
     assert verify_checkpoint_archive(archive) is True
@@ -84,6 +92,16 @@ def test_archive_rejects_regressing_or_inconsistent_heads(tmp_path, changes, mes
     with pytest.raises(CheckpointError, match=message):
         archive_checkpoint(archive, _checkpoint(**changes))
     assert verify_checkpoint_archive(archive)
+
+
+def test_archive_rejects_policy_approval_checkpoint_regression(tmp_path) -> None:
+    archive = tmp_path / "checkpoints.sqlite3"
+    assert archive_checkpoint(
+        archive,
+        _checkpoint(policy_approval_sequence=2, policy_approval_hash="c" * 64),
+    )
+    with pytest.raises(CheckpointError, match="policy_approvals checkpoint sequence regressed"):
+        archive_checkpoint(archive, _checkpoint())
 
 
 def test_archive_verifier_detects_checkpoint_tampering(tmp_path) -> None:

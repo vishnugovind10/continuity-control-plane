@@ -30,6 +30,8 @@ from continuity.models import (
 )
 from continuity.state import LifecycleStore
 
+_INITIAL_SNAPSHOT_UNSET = object()
+
 
 @dataclass(frozen=True)
 class OperationalSnapshot:
@@ -51,6 +53,7 @@ class OperationalSnapshot:
     observation_max_age: timedelta = timedelta(minutes=1)
     observation_clock_skew: timedelta = timedelta(seconds=30)
     minimum_observation_sources: int = 1
+    approval_requirement: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,9 @@ class ExecutionGateway:
         clock: Callable[[], datetime],
         lifecycle: LifecycleStore,
         adapter: ExecutionAdapter | None = None,
+        approved_condition: str | None = None,
+        approval_request_id: str | None = None,
+        approval_decision_id: str | None = None,
         reservation_ttl: timedelta = timedelta(minutes=5),
         claim_stale_after: timedelta = timedelta(minutes=2),
     ) -> None:
@@ -91,6 +97,9 @@ class ExecutionGateway:
         self.clock = clock
         self.lifecycle = lifecycle
         self.adapter = adapter or FixtureAdapter()
+        self.approved_condition = approved_condition
+        self.approval_request_id = approval_request_id
+        self.approval_decision_id = approval_decision_id
         self.reservation_ttl = reservation_ttl
         self.claim_stale_after = claim_stale_after
 
@@ -193,7 +202,18 @@ class ExecutionGateway:
             or observation_reasons
             else DecisionKind.GO
         )
-        return decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})
+        decision = decisions[-1].model_copy(update={"outcome": outcome, "reason_codes": reasons})
+        condition = snapshot.approval_requirement
+        if condition and outcome == DecisionKind.GO and self.approved_condition != condition:
+            return decision.model_copy(
+                update={
+                    "outcome": DecisionKind.CONDITIONAL,
+                    "reason_codes": (condition,),
+                    "required_human_actions": ("INDEPENDENT_APPROVAL",),
+                    "approval_condition": condition,
+                }
+            )
+        return decision
 
     def _snapshot_unavailable(self, intent: Intent) -> Decision:
         return Decision(
@@ -325,10 +345,37 @@ class ExecutionGateway:
         )
         return self._restore(record)
 
-    def execute(self, intent: Intent, idempotency_key: str) -> GatewayResult:
+    def execute(
+        self,
+        intent: Intent,
+        idempotency_key: str,
+        *,
+        initial_snapshot: OperationalSnapshot | None | object = _INITIAL_SNAPSHOT_UNSET,
+    ) -> GatewayResult:
         """Authorize, reserve, revalidate, then submit once through the fixture adapter."""
         if not idempotency_key.strip():
             raise ValueError("idempotency key is required")
+        if initial_snapshot is _INITIAL_SNAPSHOT_UNSET:
+            initial_snapshot = self._load_snapshot()
+        assert initial_snapshot is None or isinstance(initial_snapshot, OperationalSnapshot)
+        if initial_snapshot is None:
+            initial_decision = self._snapshot_unavailable(intent)
+        else:
+            initial_decision = self._decision(intent, initial_snapshot)
+            if initial_decision.outcome == DecisionKind.CONDITIONAL:
+                return GatewayResult(initial_decision, "AWAITING_APPROVAL")
+            if self.approval_request_id and (
+                initial_decision.outcome != DecisionKind.GO
+                or self.approval_decision_id != initial_decision.decision_id
+                or not self.approved_condition
+            ):
+                denied = initial_decision.model_copy(
+                    update={
+                        "outcome": DecisionKind.ABSTAIN,
+                        "reason_codes": ("POLICY_APPROVAL_NO_LONGER_REQUIRED",),
+                    }
+                )
+                return GatewayResult(denied, "CREATED")
         claim_generation = self.lifecycle.claim_execution(
             intent.intent_id,
             idempotency_key,
@@ -368,15 +415,15 @@ class ExecutionGateway:
             "execution-gateway:intent-validation",
             claim_generation,
         )
-        snapshot = self._load_snapshot()
-        if snapshot is None:
+        if initial_snapshot is None:
             return self._reject(
                 intent,
                 idempotency_key,
                 self._snapshot_unavailable(intent),
                 claim_generation,
             )
-        decision = self._decision(intent, snapshot)
+        snapshot = initial_snapshot
+        decision = initial_decision
         if decision.outcome != DecisionKind.GO:
             return self._reject(intent, idempotency_key, decision, claim_generation)
 
@@ -412,6 +459,13 @@ class ExecutionGateway:
                 claim_generation=claim_generation,
                 current_exposure=snapshot.current_exposure,
                 institutional_limit=snapshot.institutional_limit,
+                approval_request_id=(
+                    self.approval_request_id
+                    if snapshot.approval_requirement == self.approved_condition
+                    else None
+                ),
+                approved_condition=self.approved_condition,
+                approval_decision_id=self.approval_decision_id,
             )
         except ValueError as error:
             if str(error) != "INSTITUTIONAL_EXPOSURE_LIMIT_EXCEEDED":

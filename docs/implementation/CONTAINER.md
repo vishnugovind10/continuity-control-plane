@@ -80,10 +80,10 @@ institution's independently managed backup and anchoring systems. Restores
 can be rehearsed into a new file without replacing the active database:
 
 ```powershell
-docker compose exec api continuity restore-state --backup /data/backups/continuity-api-2026-12-12.sqlite3 --database /data/restore-drill/restored.sqlite3 --expected-lifecycle-head-hash <anchored-hash> --expected-reconciliation-head-hash <anchored-hash>
+docker compose exec api continuity restore-state --backup /data/backups/continuity-api-2026-12-12.sqlite3 --database /data/restore-drill/restored.sqlite3 --expected-lifecycle-head-hash <anchored-hash> --expected-reconciliation-head-hash <anchored-hash> --expected-policy-approval-head-hash <anchored-hash>
 ```
 
-Restore checks both external anchors and refuses to overwrite an existing
+Restore checks all three external anchors and refuses to overwrite an existing
 database. Promotion or recovery cutover remains an operator-controlled action.
 
 ## Container controls

@@ -12,8 +12,9 @@
       "institutional_ledger_beneficiary": null,
       "institutional_ledger_entry": null
     },
-    "content_sha256": "077a8db1669088e0db160af8149667287b57ba6a56b4ba511438da2756511fbb",
+    "content_sha256": "7eed3b3c6b2c09a5367179bba15ce993f2d3c2fd22589cd32561718e140d7de8",
     "decision": {
+      "approval_condition": null,
       "decision_id": "decision-intent-pqc-downgrade",
       "evaluated_at": "2026-01-01T12:00:00Z",
       "expires_at": "2026-01-01T13:00:00Z",
@@ -23,6 +24,7 @@
       "reason_codes": [
         "CRYPTOGRAPHIC_DOWNGRADE"
       ],
+      "required_human_actions": [],
       "schema_version": "1.0"
     },
     "execution": null,
@@ -88,7 +90,7 @@
     ],
     "reconciliation": null,
     "schema_version": "2.0",
-    "signature": "d9d4cff1cdefe4d5055d097805417b6971528d6a613a3f13c02d690a9d0413f4d6714f4663c1db0714cb4c306511b3291fd1f9e9da46f732d1d38da4c6266a09",
+    "signature": "76a3bc36b20a6effd09487e696f34af09a969028c430e9838a08934dfb058b1e0e243819940cc08d194427104356f03ffca175352a39b06fefcf2c36010f290b",
     "signature_algorithm": "ed25519",
     "signer_public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de"
   },
