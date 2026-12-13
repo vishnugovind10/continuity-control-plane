@@ -67,7 +67,7 @@ Public links below are the source lineage. “Adapt” means the domain idea/int
 
 ## Integration findings and reuse decisions
 
-- **Canonical authority:** `agent-trust-probe` and `warrant` use distinct agency/warrant models. Continuity uses one bounded mandate contract and currently evaluates a single mandate. Delegation intersection and chain proof remain future work; `delegation_depth` alone does not establish safe delegation.
+- **Canonical authority:** `agent-trust-probe` and `warrant` use distinct agency/warrant models. Continuity uses a bounded mandate contract and validates signed root-to-leaf chains, scope narrowing, ancestor revocation, and each ancestor's constraints at execution time. The independent domain remains different from both upstream models; source-authenticated human identity and institutional mandate lifecycle management remain deployment responsibilities.
 - **Economic decisions:** payment, liquidity, consequence and correlation projects overlap in limits but measure different things. A single generic “risk score” would discard semantics. v0.1 implements transaction and aggregate ceilings only; it does not compute FX, cashflow forecasts, correlation, margin, NAV or liquidity curves.
 - **Lifecycle:** settlement and monetary-state projects distinguish state/finality/settlement differently. Continuity therefore records network finality separately from institutional reconciliation and does not claim a universal finality model.
 - **Evidence:** Canton and Liquid proof projects create domain-specific packs with their own privacy and source-verification requirements. Continuity signs a synthetic linked record bundle only. Hash integrity is not source truth or confidentiality.
