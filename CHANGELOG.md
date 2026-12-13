@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-13
+
+- Replaced the abbreviated Apache 2.0 notice with the complete license text so the public repository's license is machine-detectable.
+
 ## 0.3.0 — 2026-12-13
 
 - Added trusted-snapshot conditional decisions with independent maker-checker request and review scopes, intent/decision/condition binding, expiry, and one-time approval consumption with execution reservation.
